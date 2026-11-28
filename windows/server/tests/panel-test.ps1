@@ -132,7 +132,16 @@ try { $a2 = (Page "$adm`?server=MySQL+on+this+server&username=$adUser" $null).Co
     $viaTcp = (& $myX --protocol=TCP -h 127.0.0.1 -u $adUser -N -e 'SELECT CURRENT_USER()' 2>&1) -join ' '
     $viaName = (& $myX --protocol=TCP -h localhost -u $adUser -N -e 'SELECT CURRENT_USER()' 2>&1) -join ' '
     $ErrorActionPreference = 'Stop'; Remove-Item Env:\MYSQL_PWD
-    throw "PHP-Adminer: $adUser was not let in (MySQL has: $adHosts; the password change said: '$adAlter'; mysql.exe to 127.0.0.1: $viaTcp; to localhost: $viaName): $_"
+    # (what PHP itself says, inside Apache and on the command line, connecting as PHP-Adminer does)
+    $probe = "<?php mysqli_report(MYSQLI_REPORT_OFF); `$c = @mysqli_connect('localhost', '$adUser', '$adPw'); echo `$c ? 'OK' : ('FAIL ' . mysqli_connect_errno() . ' ' . mysqli_connect_error()); echo ' key=' . ini_get('mysqlnd.sha256_server_public_key');"
+    [IO.File]::WriteAllText("$Root\panel\dbprobe-$n.php", $probe)
+    $inApache = (& curl.exe -s "http://127.0.0.1/dbprobe-$n.php" 2>&1) -join ' '
+    $ErrorActionPreference = 'Continue'
+    $inCli = (& "$Root\bin\php\php.exe" "$Root\panel\dbprobe-$n.php" 2>&1) -join ' '
+    $ErrorActionPreference = 'Stop'
+    Remove-Item "$Root\panel\dbprobe-$n.php" -Force
+    $adErr = [regex]::Match($_.ToString(), '(?i)(access denied[^.]*|unable to connect[^.]*|error[^.]{0,120})').Value
+    throw "PHP-Adminer: $adUser was not let in (Adminer: $adErr; PHP in Apache: $inApache; PHP on the command line: $inCli; MySQL has: $adHosts; mysql.exe to 127.0.0.1: $viaTcp)"
 }
 if ($a2 -notmatch [regex]::Escape($adDbName)) { throw "PHP-Adminer: $adUser logged in does not see ${adDbName}: $(($a2 -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(400, $a2.Length)))" }
 $a3 = (Page $adm @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = 'root'; 'auth[password]' = 'x'; 'auth[db]' = '' }).Content
