@@ -277,6 +277,10 @@ if ($argv[1] === 'off') {
 $ppCode = $ppCode -replace 'PANEL', (($Root -replace '\\', '/') + '/panel')
 [IO.File]::WriteAllText($ppPhp, $ppCode)
 function PpSwitch($what) { $ErrorActionPreference = 'Continue'; $o = (& "$Root\bin\php\php.exe" $ppPhp $what $ppId 2>&1) -join ' '; $ErrorActionPreference = 'Stop'; return $o }
+# (with Apache Config's "Allow Disabled" on, the panel's default on every system, a switched-off client's sites stay up:
+# off for this check, then back as it was)
+$ppAllow = PpSql "SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc = 'apache_allow_disabled'"
+$null = PpSql "UPDATE sentora_core.x_settings SET so_value_tx = 'false' WHERE so_name_vc = 'apache_allow_disabled'"
 $o = PpSwitch 'off'
 $en = PpSql "SELECT CONCAT(ac_enabled_in, ' ', (SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc = 'apache_changed')) FROM sentora_core.x_accounts WHERE ac_id_pk = $ppId"
 if ($o -notmatch 'off$' -or $en -notmatch '^0 ') { throw "Payment Plans: the client was not switched off (said: $o; enabled and apache_changed: $en)" }
@@ -285,9 +289,9 @@ $o = PpSwitch 'on'
 $en = PpSql "SELECT ac_enabled_in FROM sentora_core.x_accounts WHERE ac_id_pk = $ppId"
 if ($o -notmatch 'on$' -or $en -ne '1') { throw "Payment Plans: the client was not switched on again (said: $o; enabled: $en)" }
 if (-not (PpWait 'payment plans test site')) { throw "Payment Plans: the client switched on again but its site shows: $(PpSite)" }
-$null = PpSql "UPDATE sentora_core.x_vhosts SET vh_deleted_ts = UNIX_TIMESTAMP() WHERE vh_name_vc = '$ppDom'"
+$null = PpSql "UPDATE sentora_core.x_settings SET so_value_tx = '$ppAllow' WHERE so_name_vc = 'apache_allow_disabled'; UPDATE sentora_core.x_vhosts SET vh_deleted_ts = UNIX_TIMESTAMP() WHERE vh_name_vc = '$ppDom'; UPDATE sentora_core.x_settings SET so_value_tx = 'true' WHERE so_name_vc = 'apache_changed'"
 Remove-Item $ppPhp -Force
-Ok "Payment Plans: an unpaid client ($cname) switched off shows the switched-off page on its site; switched on, its site is back"
+Ok "Payment Plans: an unpaid client ($cname) switched off shows the switched-off page on its site (Allow Disabled off); switched on, its site is back"
 $id = if ($p.Content -match "show=Delete&amp;other=(\d+)`"[^>]*aria-label=`"[^`"]*$cname") { $Matches[1] } else { throw "no delete link for $cname" }
 $p = Page "/?module=manage_clients&show=Delete&other=$id" $null
 $p = Page '/?module=manage_clients&action=DeleteClient' @{ csfr_token = (Token $p.Content); inDelete = $id }
