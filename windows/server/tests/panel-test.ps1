@@ -126,25 +126,31 @@ try { $a0 = Page $adm $null } catch {
     throw "PHP-Adminer: its page answered $($_.Exception.Message): $(($body -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $body.Length))) (Apache: $elog)"
 }
 if ($a0.Content -notmatch 'auth\[username\]') { throw "PHP-Adminer: its login form does not show: $(($a0.Content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $a0.Content.Length)))" }
-$a1 = Page $adm @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = $adUser; 'auth[password]' = $adPw; 'auth[db]' = '' }
-try { $a2 = (Page "$adm`?server=MySQL+on+this+server&username=$adUser" $null).Content } catch {
-    $env:MYSQL_PWD = $adPw; $ErrorActionPreference = 'Continue'
-    $viaTcp = (& $myX --protocol=TCP -h 127.0.0.1 -u $adUser -N -e 'SELECT CURRENT_USER()' 2>&1) -join ' '
-    $viaName = (& $myX --protocol=TCP -h localhost -u $adUser -N -e 'SELECT CURRENT_USER()' 2>&1) -join ' '
-    $ErrorActionPreference = 'Stop'; Remove-Item Env:\MYSQL_PWD
-    # (what PHP itself says, inside Apache and on the command line, connecting as PHP-Adminer does)
-    $probe = "<?php mysqli_report(MYSQLI_REPORT_OFF); `$c = @mysqli_connect('localhost', '$adUser', '$adPw'); echo `$c ? 'OK' : ('FAIL ' . mysqli_connect_errno() . ' ' . mysqli_connect_error()); echo ' key=' . ini_get('mysqlnd.sha256_server_public_key');"
-    [IO.File]::WriteAllText("$Root\panel\dbprobe-$n.php", $probe)
-    $inApache = (& curl.exe -s "http://127.0.0.1/dbprobe-$n.php" 2>&1) -join ' '
+# (curl.exe with a cookie file for Adminer's login: Adminer keeps the login's key in a cookie it sets on the redirect
+# after the login, which Windows PowerShell's web requests drop when they follow it)
+$jar = Join-Path $env:TEMP "adminer-$n.cookies"
+# (the panel's own login goes into the cookie file, as curl would have kept it)
+function AdmJar { [IO.File]::WriteAllText($jar, ((@('# Netscape HTTP Cookie File') + @($s.Cookies.GetCookies('http://127.0.0.1/') | ForEach-Object { "127.0.0.1`tFALSE`t/`tFALSE`t0`t$($_.Name)`t$($_.Value)" })) -join "`n") + "`n") }
+AdmJar
+function Adm($q, $post) {
+    $a = @('-s', '-c', $jar, '-b', $jar)
+    if ($post) { foreach ($k in $post.Keys) { $a += @('--data-urlencode', "$k=$($post[$k])") } }
     $ErrorActionPreference = 'Continue'
-    $inCli = (& "$Root\bin\php\php.exe" "$Root\panel\dbprobe-$n.php" 2>&1) -join ' '
+    $o = (& curl.exe @a "http://127.0.0.1$adm$q" 2>&1) -join "`n"
     $ErrorActionPreference = 'Stop'
-    Remove-Item "$Root\panel\dbprobe-$n.php" -Force
-    $adErr = [regex]::Match($_.ToString(), '(?i)(access denied[^.]*|unable to connect[^.]*|error[^.]{0,120})').Value
-    throw "PHP-Adminer: $adUser was not let in (Adminer: $adErr; PHP in Apache: $inApache; PHP on the command line: $inCli; MySQL has: $adHosts; mysql.exe to 127.0.0.1: $viaTcp)"
+    return $o
 }
-if ($a2 -notmatch [regex]::Escape($adDbName)) { throw "PHP-Adminer: $adUser logged in does not see ${adDbName}: $(($a2 -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(400, $a2.Length)))" }
-$a3 = (Page $adm @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = 'root'; 'auth[password]' = 'x'; 'auth[db]' = '' }).Content
+$null = Adm '' $null
+$null = Adm '' @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = $adUser; 'auth[password]' = $adPw; 'auth[db]' = '' }
+$a2 = Adm "?server=MySQL+on+this+server&username=$adUser" $null
+if ($a2 -notmatch [regex]::Escape($adDbName) -or $a2 -notmatch '(?i)logout') {
+    $adErr = [regex]::Match($a2, '(?is)class=.error.[^>]*>(.{0,200}?)<').Groups[1].Value
+    throw "PHP-Adminer: $adUser logged in does not see ${adDbName} (Adminer said: $adErr; MySQL has: $adHosts): $(($a2 -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(400, $a2.Length)))"
+}
+AdmJar
+$a3 = Adm '' @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = 'root'; 'auth[password]' = 'x'; 'auth[db]' = '' }
+$a3 = Adm "?server=MySQL+on+this+server&username=root" $null
+Remove-Item $jar -Force -ErrorAction SilentlyContinue
 if ($a3 -match 'Logout|logout') { throw 'PHP-Adminer: root was let in' }
 Remove-Item $tr -Recurse -Force
 Ok "PHP-Adminer: installed from this branch's add-ons; zadmin's MySQL user $adUser logs in and sees $adDbName; root is refused"
