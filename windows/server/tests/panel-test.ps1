@@ -83,19 +83,27 @@ Ok 'Repo Browser: the repository read, zGod installed from it and its page loads
 $tr = "$Root\panel\testrepo"
 New-Item -ItemType Directory -Path $tr -Force | Out-Null
 $srcRepo = Join-Path $PSScriptRoot '..\..\..\sentora-repo'
-foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
-[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`n")
-# (this repository alone while PHP-Adminer is installed: zppy takes a module from the first list that has it)
+foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
+[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`n")
+# (this repository alone while PHP-Adminer and Payment Plans are installed: zppy takes a module from the first list that has it)
 $repoList = "$Root\panel\etc\zppy-cache\repo.list"
 $repoKeep = Get-Content $repoList -Raw
 [IO.File]::WriteAllText($repoList, "127.0.0.1/testrepo`n")
 RbQueue 'CheckAll' @{}
 RunDaemonNow
-for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; if ((Get-Content "$Root\panel\etc\zppy-cache\package.list" -Raw -ErrorAction SilentlyContinue) -match 'PHP-Adminer\s+127\.0\.0\.1/testrepo') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; if ((Get-Content "$Root\panel\etc\zppy-cache\package.list" -Raw -ErrorAction SilentlyContinue) -match 'PHP-Adminer\s+127\.0\.0\.1/testrepo' -and (Get-Content "$Root\panel\etc\zppy-cache\package.list" -Raw) -match 'payment_plans\s+127\.0\.0\.1/testrepo') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::PHP-Adminer' }
 RunDaemonNow
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $st = RbLast '%install%PHP-Adminer%'; if ($st -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::payment_plans' }
+RunDaemonNow
+$ppSt = ''
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $ppSt = RbLast '%install%payment_plans%'; if ($ppSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 [IO.File]::WriteAllText($repoList, $repoKeep)
+if ($ppSt -notmatch '^done ') { throw "Payment Plans was not installed from this branch's add-ons: $ppSt (the page said: $script:rbSaid)" }
+$c = (Page '/?module=payment_plans' $null).Content
+if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'Payment Plans|Billing') { throw "Payment Plans was installed but its page does not load: $(($c -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $c.Length)))" }
+Ok "Payment Plans: installed from this branch's add-ons and its page loads"
 if ($st -notmatch '^done ') { throw "PHP-Adminer was not installed from this branch's add-ons: $st (the page said: $script:rbSaid)" }
 $p = Page '/?module=mysql_databases' $null
 $null = Page '/?module=mysql_databases&action=CreateDatabase' @{ csfr_token = (Token $p.Content); inDatabase = "ad$n" }
@@ -233,6 +241,50 @@ if (-not (Test-Path "$Root\configs\apache\php-accounts\$cname.conf") -or -not (T
 $acct = (Get-CimInstance Win32_Service -Filter "Name='SentoraPHP-$cname'").StartName
 if ($acct -ne "NT SERVICE\SentoraPHP-$cname") { throw "its PHP runs as $acct" }
 Ok "a client made in the panel ($cname) gets its own PHP: service SentoraPHP-$cname as $acct, its folder and Apache's part"
+# --- Payment Plans on Windows: an unpaid client is switched off (its site shows the "switched off" page; the panel's
+# hooks run in a PHP of their own, the Windows way) and on again once paid
+$ppId = if ($p.Content -match "show=Delete&amp;other=(\d+)`"[^>]*aria-label=`"[^`"]*$cname") { $Matches[1] } else { throw "no id for $cname" }
+$ppDom = "pp$(Get-Random -Minimum 1000 -Maximum 9999).example.net"
+New-Item -ItemType Directory -Path "$Root\hostdata\$cname\public_html\pp_site" -Force | Out-Null
+Set-Content "$Root\hostdata\$cname\public_html\pp_site\index.html" 'payment plans test site' -Encoding ASCII
+function PpSql($sql) {
+    $env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
+    $myExe = (Get-ChildItem "$Root\bin" -Recurse -Filter mysql.exe | Select-Object -First 1).FullName
+    $r = (& $myExe --protocol=TCP -h 127.0.0.1 -u root -N -e $sql) -join ''
+    Remove-Item Env:\MYSQL_PWD
+    return $r
+}
+$null = PpSql "INSERT INTO sentora_core.x_vhosts (vh_acc_fk, vh_name_vc, vh_directory_vc, vh_type_in, vh_enabled_in, vh_created_ts) VALUES ($ppId, '$ppDom', '/pp_site/', 1, 1, UNIX_TIMESTAMP()); UPDATE sentora_core.x_settings SET so_value_tx = 'true' WHERE so_name_vc = 'apache_changed'"
+function PpSite { $ErrorActionPreference = 'Continue'; (& curl.exe -s --max-time 30 -H "Host: $ppDom" 'http://127.0.0.1/' 2>&1) -join "`n" }
+function PpWait($want) { for ($i = 0; $i -lt 40; $i++) { if ($i % 10 -eq 0) { RunDaemonNow }; Start-Sleep 3; if ((PpSite) -match $want) { return $true } }; return $false }
+if (-not (PpWait 'payment plans test site')) { throw "Payment Plans: the client's test site $ppDom is not served: $(PpSite)" }
+$ppPhp = Join-Path $env:TEMP 'pp-switch.php'
+[IO.File]::WriteAllText($ppPhp, (@'
+<?php
+chdir('PANEL');
+require 'dryden/loader.inc.php'; require 'cnf/db.php'; require 'inc/dbc.inc.php';
+require 'modules/payment_plans/code/pp.php'; require 'modules/payment_plans/code/payments.php';
+pp::Ensure();
+$u = (int) $argv[2];
+if ($argv[1] === 'off') {
+    echo pp::SwitchOff(array('in_acc_fk' => $u, 'in_number_vc' => 'WIN-TEST', 'in_seller_fk' => 1, 'in_id_pk' => 0)) ? 'off' : 'refused';
+} else {
+    pp::SwitchOn($u);
+    echo 'on';
+}
+'@) -replace 'PANEL', (($Root -replace '\\', '/') + '/panel'))
+function PpSwitch($what) { $ErrorActionPreference = 'Continue'; $o = (& "$Root\bin\php\php.exe" $ppPhp $what $ppId 2>&1) -join ' '; $ErrorActionPreference = 'Stop'; return $o }
+$o = PpSwitch 'off'
+$en = PpSql "SELECT CONCAT(ac_enabled_in, ' ', (SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc = 'apache_changed')) FROM sentora_core.x_accounts WHERE ac_id_pk = $ppId"
+if ($o -notmatch 'off$' -or $en -notmatch '^0 ') { throw "Payment Plans: the client was not switched off (said: $o; enabled and apache_changed: $en)" }
+if (-not (PpWait 'Website Disabled')) { throw "Payment Plans: the switched-off client's site still shows: $(PpSite)" }
+$o = PpSwitch 'on'
+$en = PpSql "SELECT ac_enabled_in FROM sentora_core.x_accounts WHERE ac_id_pk = $ppId"
+if ($o -notmatch 'on$' -or $en -ne '1') { throw "Payment Plans: the client was not switched on again (said: $o; enabled: $en)" }
+if (-not (PpWait 'payment plans test site')) { throw "Payment Plans: the client switched on again but its site shows: $(PpSite)" }
+$null = PpSql "UPDATE sentora_core.x_vhosts SET vh_deleted_ts = UNIX_TIMESTAMP() WHERE vh_name_vc = '$ppDom'"
+Remove-Item $ppPhp -Force
+Ok "Payment Plans: an unpaid client ($cname) switched off shows the switched-off page on its site; switched on, its site is back"
 $id = if ($p.Content -match "show=Delete&amp;other=(\d+)`"[^>]*aria-label=`"[^`"]*$cname") { $Matches[1] } else { throw "no delete link for $cname" }
 $p = Page "/?module=manage_clients&show=Delete&other=$id" $null
 $p = Page '/?module=manage_clients&action=DeleteClient' @{ csfr_token = (Token $p.Content); inDelete = $id }
