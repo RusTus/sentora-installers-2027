@@ -140,15 +140,18 @@ function Adm($q, $post) {
     $ErrorActionPreference = 'Stop'
     return $o
 }
-$null = Adm '' $null
-$null = Adm '' @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = $adUser; 'auth[password]' = $adPw; 'auth[db]' = '' }
+# (Adminer 6 takes a login only with the token its login form carries)
+function AdmToken($html) { $m = [regex]::Match($html, "name=['""]token['""] value=['""]([^'""]+)['""]"); if ($m.Success) { return $m.Groups[1].Value }; throw "PHP-Adminer: no token on its login form: $(($html -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $html.Length)))" }
+$tok = AdmToken (Adm '' $null)
+$null = Adm '' @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = $adUser; 'auth[password]' = $adPw; 'auth[db]' = ''; token = $tok }
 $a2 = Adm "?server=MySQL+on+this+server&username=$adUser" $null
 if ($a2 -notmatch [regex]::Escape($adDbName) -or $a2 -notmatch '(?i)logout') {
     $adErr = [regex]::Match($a2, '(?is)class=.error.[^>]*>(.{0,200}?)<').Groups[1].Value
     throw "PHP-Adminer: $adUser logged in does not see ${adDbName} (Adminer said: $adErr; MySQL has: $adHosts): $(($a2 -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(400, $a2.Length)))"
 }
 AdmJar
-$a3 = Adm '' @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = 'root'; 'auth[password]' = 'x'; 'auth[db]' = '' }
+$tok = AdmToken (Adm '' $null)
+$a3 = Adm '' @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = 'root'; 'auth[password]' = 'x'; 'auth[db]' = ''; token = $tok }
 $a3 = Adm "?server=MySQL+on+this+server&username=root" $null
 Remove-Item $jar -Force -ErrorAction SilentlyContinue
 if ($a3 -match 'Logout|logout') { throw 'PHP-Adminer: root was let in' }
