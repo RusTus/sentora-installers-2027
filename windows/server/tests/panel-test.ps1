@@ -21,8 +21,15 @@ Ok 'state folder: C:\var\lib\sentora -> C:\zpanel\data\sentora'
 $pw = (Get-Content "$Root\configs\panel\zadmin-password.txt" -Raw).Trim()
 $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 function Page($url, $body) {
-    if ($body) { return Invoke-WebRequest "http://127.0.0.1$url" -WebSession $s -Method Post -Body $body -UseBasicParsing -TimeoutSec 60 }
-    return Invoke-WebRequest "http://127.0.0.1$url" -WebSession $s -UseBasicParsing -TimeoutSec 60
+    try {
+        if ($body) { return Invoke-WebRequest "http://127.0.0.1$url" -WebSession $s -Method Post -Body $body -UseBasicParsing -TimeoutSec 60 }
+        return Invoke-WebRequest "http://127.0.0.1$url" -WebSession $s -UseBasicParsing -TimeoutSec 60
+    } catch {
+        # (which address, and what it said: a bare "403" says nothing)
+        $said = ''; try { $said = (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() } catch { }
+        $said = ($said -replace '(?s)<(script|style).*?</\1>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim()
+        throw "$(if ($body) { 'POST' } else { 'GET' }) $url : $($_.Exception.Message) $($said.Substring(0, [Math]::Min(300, $said.Length)))"
+    }
 }
 function Token($html) { if ($html -match 'name="csfr_token" value="([^"]+)"') { return $Matches[1] }; throw 'no form token on the page' }
 $p = Page '/' $null
