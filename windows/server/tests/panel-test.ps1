@@ -259,7 +259,7 @@ function PpSite { $ErrorActionPreference = 'Continue'; (& curl.exe -s --max-time
 function PpWait($want) { for ($i = 0; $i -lt 40; $i++) { if ($i % 10 -eq 0) { RunDaemonNow }; Start-Sleep 3; if ((PpSite) -match $want) { return $true } }; return $false }
 if (-not (PpWait 'payment plans test site')) { throw "Payment Plans: the client's test site $ppDom is not served: $(PpSite)" }
 $ppPhp = Join-Path $env:TEMP 'pp-switch.php'
-[IO.File]::WriteAllText($ppPhp, (@'
+$ppCode = @'
 <?php
 chdir('PANEL');
 require 'dryden/loader.inc.php'; require 'cnf/db.php'; require 'inc/dbc.inc.php';
@@ -272,7 +272,9 @@ if ($argv[1] === 'off') {
     pp::SwitchOn($u);
     echo 'on';
 }
-'@) -replace 'PANEL', (($Root -replace '\\', '/') + '/panel'))
+'@
+$ppCode = $ppCode -replace 'PANEL', (($Root -replace '\\', '/') + '/panel')
+[IO.File]::WriteAllText($ppPhp, $ppCode)
 function PpSwitch($what) { $ErrorActionPreference = 'Continue'; $o = (& "$Root\bin\php\php.exe" $ppPhp $what $ppId 2>&1) -join ' '; $ErrorActionPreference = 'Stop'; return $o }
 $o = PpSwitch 'off'
 $en = PpSql "SELECT CONCAT(ac_enabled_in, ' ', (SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc = 'apache_changed')) FROM sentora_core.x_accounts WHERE ac_id_pk = $ppId"
