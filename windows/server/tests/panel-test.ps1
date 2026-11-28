@@ -230,7 +230,8 @@ Ok "Apache's account can not read MySQL's or zadmin's password, change the panel
 $cname = 'winphp' + (Get-Random -Minimum 1000 -Maximum 9999)
 $p = Page '/?module=manage_clients&show=New' $null
 $pkg = if ($p.Content -match '(?s)name="inNewPackage"[^>]*>.*?<option[^>]*value="(\d+)"') { $Matches[1] } else { throw 'no package to make a client with' }
-$grp = if ($p.Content -match '(?s)name="inNewGroup"[^>]*>.*?<option[^>]*value="(\d+)"') { $Matches[1] } else { throw 'no group to make a client in' }
+# (a client in the Users group: an administrator is never switched off for not paying, so Payment Plans' check below needs one)
+$grp = if ($p.Content -match '(?s)name="inNewGroup".*?<option[^>]*value="(\d+)"[^>]*>\s*Users\s*<') { $Matches[1] } elseif ($p.Content -match '(?s)name="inNewGroup"[^>]*>.*?<option[^>]*value="(\d+)"') { $Matches[1] } else { throw 'no group to make a client in' }
 $p = Page '/?module=manage_clients&action=CreateClient' @{ csfr_token = (Token $p.Content); inNewUserName = $cname; inNewPackage = $pkg; inNewGroup = $grp; inNewFullName = 'Windows PHP test'; inNewEmailAddress = "$cname@example.test"; inNewPassword = 'Winphp-Test-1234' }
 $p = Page '/?module=manage_clients' $null
 if ($p.Content -notmatch $cname) { throw "the client $cname was not made" }
