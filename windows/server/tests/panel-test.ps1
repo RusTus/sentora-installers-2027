@@ -78,13 +78,17 @@ New-Item -ItemType Directory -Path $tr -Force | Out-Null
 $srcRepo = Join-Path $PSScriptRoot '..\..\..\sentora-repo'
 foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
 [IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`n")
-Add-Content "$Root\panel\etc\zppy-cache\repo.list" "`n127.0.0.1/testrepo"
+# (this repository alone while PHP-Adminer is installed: zppy takes a module from the first list that has it)
+$repoList = "$Root\panel\etc\zppy-cache\repo.list"
+$repoKeep = Get-Content $repoList -Raw
+[IO.File]::WriteAllText($repoList, "127.0.0.1/testrepo`n")
 RbQueue 'CheckAll' @{}
 RunDaemonNow
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; if ((Get-Content "$Root\panel\etc\zppy-cache\package.list" -Raw -ErrorAction SilentlyContinue) -match 'PHP-Adminer\s+127\.0\.0\.1/testrepo') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::PHP-Adminer' }
 RunDaemonNow
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $st = RbLast '%install%PHP-Adminer%'; if ($st -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+[IO.File]::WriteAllText($repoList, $repoKeep)
 if ($st -notmatch '^done ') { throw "PHP-Adminer was not installed from this branch's add-ons: $st (the page said: $script:rbSaid)" }
 $p = Page '/?module=mysql_databases' $null
 $null = Page '/?module=mysql_databases&action=CreateDatabase' @{ csfr_token = (Token $p.Content); inDatabase = "ad$n" }
