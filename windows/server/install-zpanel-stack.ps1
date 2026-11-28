@@ -525,6 +525,10 @@ try {
         'openssl.cafile'       = '"' + (& $Fwd (Join-Path $sslDir 'cacert.pem')) + '"'
         'opcache.enable'       = '1'
         'opcache.memory_consumption' = '128'
+        # MySQL's public key (written below, once MySQL runs): PHP reaches MySQL over TCP without TLS, where a login
+        # with caching_sha2_password sends the password encrypted with it; without it the first login after a restart
+        # was refused until another client had logged in (Matomo's "Database access denied", PHP-Adminer)
+        'mysqlnd.sha256_server_public_key' = '"' + (& $Fwd (Join-Path $PhpDir 'mysql-public-key.pem')) + '"'
     }
     foreach ($k in $set.Keys) {
         $pat = '(?m)^\s*;?\s*' + [regex]::Escape($k) + '\s*=.*$'
@@ -645,6 +649,13 @@ default-character-set=utf8mb4
         Remove-Item Env:\MYSQL_PWD
         if ($LASTEXITCODE -ne 0) { Fail 'MySQL runs but the root password did not work.' }
         Ok "MySQL $ver answers on 127.0.0.1:3306"
+        # its public key for PHP (php.ini's mysqlnd.sha256_server_public_key; not a secret)
+        $env:MYSQL_PWD = $RootPw
+        $pub = (Invoke-Native $mysql @('--protocol=TCP', '-h', '127.0.0.1', '-u', 'root', '-N', '--raw', '-e', "SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'")) -join "`n"
+        Remove-Item Env:\MYSQL_PWD
+        $m = [regex]::Match($pub, '(?s)-----BEGIN PUBLIC KEY-----.*?-----END PUBLIC KEY-----')
+        if ($m.Success) { Write-Utf8NoBom (Join-Path $PhpDir 'mysql-public-key.pem') ($m.Value + "`n"); Ok "MySQL's public key for PHP's logins: $(Join-Path $PhpDir 'mysql-public-key.pem')" }
+        else { Note "MySQL did not give its public key: PHP's first login after a MySQL restart may be refused" }
     }
 
     # --------------------------------------------------------------------------------------------------------------
