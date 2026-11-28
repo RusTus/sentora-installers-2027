@@ -110,7 +110,13 @@ $null = Page '/?module=mysql_users&action=CreateUser' @{ csfr_token = (Token $p.
 $env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
 $adUser = (& $myX --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT mu_name_vc FROM sentora_core.x_mysql_users WHERE mu_name_vc LIKE '%ad$n' AND mu_deleted_ts IS NULL") -join ''
 $adPw = "Ad-Pass-$n-Zz9"
-if ($adUser) { $null = & $myX --protocol=TCP -h 127.0.0.1 -u root -e "ALTER USER '$adUser'@'localhost' IDENTIFIED BY '$adPw'" 2>&1 }
+$adHosts = ''; $adAlter = ''
+if ($adUser) {
+    $adHosts = (& $myX --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT CONCAT(user, '@', host, ' ', plugin) FROM mysql.user WHERE user = '$adUser'" 2>&1) -join ' | '
+    $ErrorActionPreference = 'Continue'
+    $adAlter = (& $myX --protocol=TCP -h 127.0.0.1 -u root -e "ALTER USER '$adUser'@'localhost' IDENTIFIED BY '$adPw'" 2>&1) -join ' '
+    $ErrorActionPreference = 'Stop'
+}
 Remove-Item Env:\MYSQL_PWD
 if (-not $adUser) { throw 'PHP-Adminer: no MySQL user made on the MySQL Users page' }
 $adm = '/modules/PHP-Adminer/app/index.php'
@@ -121,7 +127,13 @@ try { $a0 = Page $adm $null } catch {
 }
 if ($a0.Content -notmatch 'auth\[username\]') { throw "PHP-Adminer: its login form does not show: $(($a0.Content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $a0.Content.Length)))" }
 $a1 = Page $adm @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = $adUser; 'auth[password]' = $adPw; 'auth[db]' = '' }
-$a2 = (Page "$adm`?server=MySQL+on+this+server&username=$adUser" $null).Content
+try { $a2 = (Page "$adm`?server=MySQL+on+this+server&username=$adUser" $null).Content } catch {
+    $env:MYSQL_PWD = $adPw; $ErrorActionPreference = 'Continue'
+    $viaTcp = (& $myX --protocol=TCP -h 127.0.0.1 -u $adUser -N -e 'SELECT CURRENT_USER()' 2>&1) -join ' '
+    $viaName = (& $myX --protocol=TCP -h localhost -u $adUser -N -e 'SELECT CURRENT_USER()' 2>&1) -join ' '
+    $ErrorActionPreference = 'Stop'; Remove-Item Env:\MYSQL_PWD
+    throw "PHP-Adminer: $adUser was not let in (MySQL has: $adHosts; the password change said: '$adAlter'; mysql.exe to 127.0.0.1: $viaTcp; to localhost: $viaName): $_"
+}
 if ($a2 -notmatch [regex]::Escape($adDbName)) { throw "PHP-Adminer: $adUser logged in does not see ${adDbName}: $(($a2 -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(400, $a2.Length)))" }
 $a3 = (Page $adm @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = 'root'; 'auth[password]' = 'x'; 'auth[db]' = '' }).Content
 if ($a3 -match 'Logout|logout') { throw 'PHP-Adminer: root was let in' }
