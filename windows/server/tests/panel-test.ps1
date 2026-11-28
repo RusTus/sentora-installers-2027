@@ -107,7 +107,11 @@ if ($adUser) { $null = & $myX --protocol=TCP -h 127.0.0.1 -u root -e "ALTER USER
 Remove-Item Env:\MYSQL_PWD
 if (-not $adUser) { throw 'PHP-Adminer: no MySQL user made on the MySQL Users page' }
 $adm = '/modules/PHP-Adminer/app/index.php'
-$a0 = Page $adm $null
+try { $a0 = Page $adm $null } catch {
+    $body = ''; try { $body = (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() } catch { }
+    $elog = (Get-Content "$Root\logs\apache\panel-error.log" -Tail 5 -ErrorAction SilentlyContinue) -join ' / '
+    throw "PHP-Adminer: its page answered $($_.Exception.Message): $(($body -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $body.Length))) (Apache: $elog)"
+}
 if ($a0.Content -notmatch 'auth\[username\]') { throw "PHP-Adminer: its login form does not show: $(($a0.Content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $a0.Content.Length)))" }
 $a1 = Page $adm @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = $adUser; 'auth[password]' = $adPw; 'auth[db]' = '' }
 $a2 = (Page "$adm`?server=MySQL+on+this+server&username=$adUser" $null).Content
