@@ -71,6 +71,47 @@ RunDaemonNow
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $st = RbLast '%install%quickfig%'; if ($st -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 if ($st -notmatch '^failed .*does not work on Windows' -or (Test-Path "$Root\panel\modules\quickfig")) { throw "Repo Browser: QuickFig (Linux only) was not refused: $st" }
 Ok 'Repo Browser: the repository read, zGod installed from it and its page loads; QuickFig (Linux only) refused, with why'
+# --- PHP-Adminer from this branch's own add-ons (served by the panel as a repository of its own, so what is tested is
+# what will be published): installed, a MySQL user of zadmin's logs in and sees its database; root is refused
+$tr = "$Root\panel\testrepo"
+New-Item -ItemType Directory -Path $tr -Force | Out-Null
+$srcRepo = Join-Path $PSScriptRoot '..\..\..\sentora-repo'
+foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
+[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`n")
+Add-Content "$Root\panel\etc\zppy-cache\repo.list" "`n127.0.0.1/testrepo"
+RbQueue 'CheckAll' @{}
+RunDaemonNow
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; if ((Get-Content "$Root\panel\etc\zppy-cache\package.list" -Raw -ErrorAction SilentlyContinue) -match 'PHP-Adminer\s+127\.0\.0\.1/testrepo') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::PHP-Adminer' }
+RunDaemonNow
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $st = RbLast '%install%PHP-Adminer%'; if ($st -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+if ($st -notmatch '^done ') { throw "PHP-Adminer was not installed from this branch's add-ons: $st (the page said: $script:rbSaid)" }
+$p = Page '/?module=mysql_databases' $null
+$null = Page '/?module=mysql_databases&action=CreateDatabase' @{ csfr_token = (Token $p.Content); inDatabase = "ad$n" }
+$env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
+$myX = (Get-ChildItem "$Root\bin" -Recurse -Filter mysql.exe | Select-Object -First 1).FullName
+$adDb = (& $myX --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT CONCAT(my_id_pk, ' ', my_name_vc) FROM sentora_core.x_mysql_databases WHERE my_name_vc LIKE '%ad$n' AND my_deleted_ts IS NULL") -join ''
+Remove-Item Env:\MYSQL_PWD
+if ($adDb -notmatch '^(\d+) (\S+)$') { throw "PHP-Adminer: no database made on the MySQL Databases page ($adDb)" }
+$adDbId = $Matches[1]; $adDbName = $Matches[2]
+$p = Page '/?module=mysql_users' $null
+$null = Page '/?module=mysql_users&action=CreateUser' @{ csfr_token = (Token $p.Content); inUserName = "ad$n"; inDatabase = $adDbId; inAccess = '3' }
+$env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
+$adUser = (& $myX --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT mu_name_vc FROM sentora_core.x_mysql_users WHERE mu_name_vc LIKE '%ad$n' AND mu_deleted_ts IS NULL") -join ''
+$adPw = "Ad-Pass-$n-Zz9"
+if ($adUser) { $null = & $myX --protocol=TCP -h 127.0.0.1 -u root -e "ALTER USER '$adUser'@'localhost' IDENTIFIED BY '$adPw'" 2>&1 }
+Remove-Item Env:\MYSQL_PWD
+if (-not $adUser) { throw 'PHP-Adminer: no MySQL user made on the MySQL Users page' }
+$adm = '/modules/PHP-Adminer/app/index.php'
+$a0 = Page $adm $null
+if ($a0.Content -notmatch 'auth\[username\]') { throw "PHP-Adminer: its login form does not show: $(($a0.Content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $a0.Content.Length)))" }
+$a1 = Page $adm @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = $adUser; 'auth[password]' = $adPw; 'auth[db]' = '' }
+$a2 = (Page "$adm`?server=MySQL+on+this+server&username=$adUser" $null).Content
+if ($a2 -notmatch [regex]::Escape($adDbName)) { throw "PHP-Adminer: $adUser logged in does not see ${adDbName}: $(($a2 -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(400, $a2.Length)))" }
+$a3 = (Page $adm @{ 'auth[driver]' = 'server'; 'auth[server]' = 'MySQL on this server'; 'auth[username]' = 'root'; 'auth[password]' = 'x'; 'auth[db]' = '' }).Content
+if ($a3 -match 'Logout|logout') { throw 'PHP-Adminer: root was let in' }
+Remove-Item $tr -Recurse -Force
+Ok "PHP-Adminer: installed from this branch's add-ons; zadmin's MySQL user $adUser logs in and sees $adDbName; root is refused"
 $front = (Page '/' $null).Content
 if ($front -match '\?module=(goaccess_stats)\b') { throw "the page offers a module not ready for Windows: $($Matches[0])" }
 Ok 'the modules not ready for Windows are kept out (their pages, the menu, the dashboard)'
