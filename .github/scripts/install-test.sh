@@ -85,7 +85,9 @@ sed "s|^SENTORA_DOWNLOAD_URL=\"\"|SENTORA_DOWNLOAD_URL=\"http://$GW:$PORT\"|" "$
 grep -q "^SENTORA_DOWNLOAD_URL=\"http://$GW:$PORT\"" "$OUT/$INSTALLER" || { echo "::error::could not point $INSTALLER at the test files"; exit 1; }
 docker cp "$OUT/$INSTALLER" "$NAME:/root/$INSTALLER"
 START=$(date +%s)
-in_box "cd /root && ADMIN_NAME='Test Admin' ADMIN_EMAIL=admin@example.com ADMIN_PHONE=555 ADMIN_ADDRESS='1 Main St' \
+# (started with a user's command path, without the sbin folders, as plain "su" leaves it on Debian: the
+# installer must find useradd and the rest by itself; a panel installed that way had no sentora user)
+in_box "cd /root && PATH=/usr/local/bin:/usr/bin:/bin ADMIN_NAME='Test Admin' ADMIN_EMAIL=admin@example.com ADMIN_PHONE=555 ADMIN_ADDRESS='1 Main St' \
     ADMIN_PROVINCE=TX ADMIN_POSTALCODE=75001 ADMIN_COUNTRY=US \
     timeout 3600 bash $INSTALLER -t UTC -d panel.example.test -i local < /dev/null > /root/screen.txt 2>&1"
 RC=$?

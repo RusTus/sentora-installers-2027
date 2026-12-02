@@ -36,6 +36,9 @@
 #                   from PHP).
 #   CVE-2026-123158 "SSHole": OpenSSH password bypass. Only systems with musl and no PAM (Alpine);
 #                   AlmaLinux/Rocky/RHEL 10 uses glibc with PAM: not affected.
+# (plain "su" keeps the user's command path, without the sbin folders: useradd, groupadd, usermod and
+# others would not be found and the panel's users would not be made; root's folders come first)
+export PATH="/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
 set -u
 PATCH_DATE=2026-11-10
 SELF_DIR=/usr/local/sbin
