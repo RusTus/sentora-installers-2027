@@ -131,9 +131,9 @@ $Pkg = @{
                 Url  = 'https://nssm.cc/release/nssm-2.24.zip'
                 More = @('https://web.archive.org/web/2024id_/https://nssm.cc/release/nssm-2.24.zip')
                 Sha  = '727D1E42275C605E0F04ABA98095C38A8E1E46DEF453CDFFCE42869428AA6743'; Top = 'nssm-2.24\win64' }
-    Roundcube = @{ Name = 'Roundcube 1.7.6 (webmail)'
-                Url  = 'https://github.com/roundcube/roundcubemail/releases/download/1.7.6/roundcubemail-1.7.6-complete.tar.gz'
-                Sha  = '0168085BF0BFEEB5D4ECA3B9730EFFBE610DBDB380A68567D292FEC51F09DB36'; Top = 'roundcubemail-1.7.6' }
+    Roundcube = @{ Name = 'Roundcube 1.7.7 (webmail)'
+                Url  = 'https://github.com/roundcube/roundcubemail/releases/download/1.7.7/roundcubemail-1.7.7-complete.tar.gz'
+                Sha  = 'CC9358A27CDA7B3E62C4B6758897BC0F132FE58420D02B2E842BE7E10A1DD3FB'; Top = 'roundcubemail-1.7.7' }
     ZPush  = @{ Name = 'Z-Push 2.7.7 (ActiveSync)'
                 Url  = 'https://github.com/Z-Hub/Z-Push/archive/refs/tags/2.7.7.tar.gz'
                 Sha  = '36AFDA54D8AD5ED0C87E2E0648007425D73EC13F33C866A5E28A82771D285105'; Top = 'Z-Push-2.7.7\src' }
