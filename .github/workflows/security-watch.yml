@@ -1,7 +1,8 @@
 # Sentora security watch: every Monday, and from Actions > Security watch > Run workflow.
 # It only looks (changes nothing): CISA's list of holes being used in attacks (software a Sentora
 # server runs), and the newest releases of what Sentora ships itself (PHP builds, Roundcube,
-# phpMyAdmin, Matomo, SOGo, OWASP CRS, Snuffleupagus). When something needs attention the run fails,
+# phpMyAdmin, Matomo, SOGo, OWASP CRS, Snuffleupagus, GoAccess, Tiny File Manager, and what the
+# Windows installer downloads). When something needs attention the run fails,
 # so GitHub emails you, and its summary page says what to do. Seen it and handling it? Add its key
 # to .github/security-watch-ack.txt (the summary shows the key) and the next runs stop failing on it.
 name: Security watch
@@ -23,10 +24,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Check out master2027
+      - name: Check out master2027 (or the branch it was started on)
         uses: actions/checkout@v4
         with:
-          ref: master2027
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'master2027' }}
       - name: Look
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -7,8 +7,8 @@
 # SP_VERSION and SP_COMMIT here (git ls-remote https://github.com/jvoisin/snuffleupagus.git
 # refs/tags/v<version>^{} gives the commit).
 
-SP_VERSION=0.14.0
-SP_COMMIT=1d8614af85a1baa52656f3adbd4684772df91288
+SP_VERSION=0.15.0
+SP_COMMIT=35616501562f1bb31cd2085d03ddfc97b0649fa0
 
 # sp_fetch <work folder>
 # Gets the source into <work folder>/snuffleupagus (its extension is in src/), checked against SP_COMMIT.
