@@ -54,7 +54,7 @@ To publish a new version, push to `master2027` and run **Actions > Release > Run
 
 The same command on every supported system (Ubuntu 26.04, Debian 13, AlmaLinux 10, Rocky Linux 10, Red Hat
 Enterprise Linux 10, Fedora 45), on a
-clean server, as root. It finds out which system this is, downloads that system's installer below
+clean server, as root (log in as root, or `sudo -i`, or `su -` with the dash: a plain `su` leaves out root's command folders). It finds out which system this is, downloads that system's installer below
 (checked against its SHA-256) and runs it; `--check` only downloads and checks it.
 
 ```bash
