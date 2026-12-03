@@ -835,7 +835,7 @@ class module_controller extends ctrl_module
         $cmd = 'curl -fsSL https://raw.githubusercontent.com/RusTus/sentora-installers-2027/master2027/elk-node/sentora2027-elk-node -o sentora2027-elk-node' . "\n" . 'sudo bash sentora2027-elk-node';
         $t = self::$elkTyped ?: array('addr' => $n['addr'], 'key' => $n['key']);
         $out .= '<ol class="ek-steps">'
-            . '<li><b>' . self::t('On a new server of its own') . '</b> (' . self::t('Ubuntu 26.04, at least 4 GB of memory, 8 GB or more is better') . '), ' . self::t('as root:') . '<pre class="ek-pre">' . self::h($cmd) . '</pre></li>'
+            . '<li><b>' . self::t('On a new server of its own') . '</b> (' . self::t('Ubuntu 26.04, Debian 13, AlmaLinux, Rocky Linux or RHEL 10, or Fedora 45; at least 4 GB of memory, 8 GB or more is better') . '), ' . self::t('as root:') . '<pre class="ek-pre">' . self::h($cmd) . '</pre></li>'
             . '<li><b>' . self::t('It asks for this panel\'s address and shows a code.') . '</b> ' . self::t('Answer y only when it is this panel\'s code:')
             . ' <span class="ek-code">' . ($code !== '' ? self::h($code) : self::t('made by the panel\'s next run, in a minute or two')) . '</span></li>'
             . '<li><b>' . self::t('It ends with the node\'s key and the Kibana login.') . '</b> ' . self::t('Add the node here:') . '</li></ol>'
