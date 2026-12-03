@@ -1211,6 +1211,11 @@ rm -rf "$SRC_STAGE"
 PANEL_USER="sentora"
 getent group "$PANEL_USER" > /dev/null || groupadd -r "$PANEL_USER"
 id -u "$PANEL_USER" > /dev/null 2>&1 || useradd -r -g "$PANEL_USER" -M -d "$PANEL_PATH/panel" -s /usr/sbin/nologin -c "Sentora control panel" "$PANEL_USER"
+if ! id -u "$PANEL_USER" > /dev/null 2>&1; then
+    echo -e "\nERROR: the panel's user '$PANEL_USER' could not be made (useradd: $(command -v useradd || echo 'not found')),"
+    echo "so the installation can not continue. Run the installer as root (sudo -i, or su -), then run it again."
+    exit 1
+fi
 usermod -a -G "$PANEL_USER,www-data" "$PANEL_USER"
 mkdir -p /var/lib/sentora/sessions /var/lib/sentora/tmp /var/lib/sentora/tmp/phpmyadmin /var/lib/sentora/roundcube /var/lib/sentora/module-uploads
 chown -R "$PANEL_USER:$PANEL_USER" /var/lib/sentora
@@ -1388,7 +1393,12 @@ sqlroot -e "CREATE USER postfix@localhost IDENTIFIED BY '$postfixpassword';";
 sqlroot -e "GRANT ALL PRIVILEGES ON sentora_postfix .* TO 'postfix'@'localhost';";
 
 mkdir -p $PANEL_DATA/vmail
-useradd -r -g mail -d $PANEL_DATA/vmail -s /sbin/nologin -c "Virtual maildir" vmail
+id -u vmail > /dev/null 2>&1 || useradd -r -g mail -d $PANEL_DATA/vmail -s /sbin/nologin -c "Virtual maildir" vmail
+if ! id -u vmail > /dev/null 2>&1; then
+    echo -e "\nERROR: the mail user 'vmail' could not be made, so mail (Postfix, Dovecot) can not be set up."
+    echo "Run the installer as root (sudo -i, or su -) on a clean server, then run it again."
+    exit 1
+fi
 chown -R vmail:mail $PANEL_DATA/vmail
 chmod -R 770 $PANEL_DATA/vmail
 
