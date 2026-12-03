@@ -157,9 +157,9 @@ $Pkg = @{
                 More = @('https://windows.php.net/downloads/releases/archives/php-8.3.37-Win32-vs16-x64.zip')
                 Sha  = '07984BDCFD4391888954C2E73B1CF2C0D403CFA5FD8CB32AD60DDCD854C6B7DE'; Top = '' }
     # (the panel's Matomo reads the websites' logs with Matomo's own importer, a Python script; the SHA-256 of python.org's file)
-    Python = @{ Name = 'Python 3.14.10 (embeddable, for Matomo''s log importer)'
-                Url  = 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip'
-                Sha  = '90905E64A840557D8C1BC4F5B74DB3D7EE85E3FFB217611CAC1C7813ACEA4159'; Top = '' }
+    Python = @{ Name = 'Python 3.13.17 (embeddable, for Matomo''s log importer)'
+                Url  = 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip'
+                Sha  = '9E35319BFFEDAB8B36AD44D8F377CB4F1733BCEC257A0B6D04D94F01486DDB38'; Top = '' }
     PhpImap = @{ Name = 'php_imap 1.0.3 for PHP 8.5 (for Z-Push)'
                 Url  = 'https://downloads.php.net/~windows/pecl/releases/imap/1.0.3/php_imap-1.0.3-8.5-ts-vs17-x64.zip'
                 Sha  = 'FAC1258FFAB3425411770FDB0B1BFDD66F51EECBF22345AA259AEC4CA873C342'; Top = '' }
