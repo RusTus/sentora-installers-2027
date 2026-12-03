@@ -159,6 +159,14 @@ jobs:
           # (until a release carries the Windows zip, there is nothing to update to)
           $rel = Invoke-RestMethod https://api.github.com/repos/RusTus/sentora-installers-2027/releases/tags/current -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'test' }
           if (-not (@($rel.assets) | Where-Object name -eq 'sentora-windows-server.zip')) { 'note the current release has no sentora-windows-server.zip yet: the update is tried from the next one'; exit 0 }
+          # (the update installs the release over this test's newer build: when the release has an older version of a
+          # program, that would be a step back no server takes, and some data does not go back (Stalwart's). The way
+          # forward, the release's install updated to this one, is the job "upgrade".)
+          $old = (Invoke-WebRequest -UseBasicParsing -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw'; 'User-Agent' = 'test' } 'https://api.github.com/repos/RusTus/sentora-installers-2027/contents/windows/server/install-zpanel-stack.ps1?ref=current').Content
+          function Pins($t) { $h = @{}; foreach ($m in [regex]::Matches($t, "(?m)^\s*(\w+)\s*=\s*@\{\s*Name\s*=\s*'[^']*?(\d+\.\d+(?:\.\d+){0,2})")) { $h[$m.Groups[1].Value] = [version]$m.Groups[2].Value }; $h }
+          $po = Pins $old; $pn = Pins (Get-Content windows\server\install-zpanel-stack.ps1 -Raw)
+          $back = @($pn.Keys | Where-Object { $po.ContainsKey($_) -and $po[$_] -lt $pn[$_] } | ForEach-Object { "$_ $($pn[$_]) -> $($po[$_])" })
+          if ($back) { "note the release would put older versions back ($($back -join ', ')): the update from the panel is tried once a release has them; the job 'upgrade' tests the way forward"; exit 0 }
           $up = 'C:\zpanel\bin\sentora-update.ps1'
           powershell -NoProfile -ExecutionPolicy Bypass -File windows\server\tests\panel-update-test.ps1
           if ($LASTEXITCODE -ne 0) { throw 'the update from the panel failed' }
@@ -228,6 +236,65 @@ jobs:
             C:\zpanel\logs
             C:\zpanel\configs\sftpgo\sftpgo.json
             C:\zpanel\configs\apache
+  # The way every server goes at the next release: the current release's install (its installer and panel), a mailbox
+  # with mail in it, then this installer over it as the update runs it (a repair with the same answers); the mail, the
+  # mailbox and its password, the panel and the services must come through.
+  upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free port 80 and 21
+        shell: powershell
+        run: Get-Service W3SVC, FTPSVC -ErrorAction SilentlyContinue | Stop-Service -Force -ErrorAction SilentlyContinue
+      - name: The current release's install, a mailbox and mail in it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $d = Join-Path $env:RUNNER_TEMP 'release'; New-Item -ItemType Directory -Path $d | Out-Null
+          # (the file byte for byte: the current release's commit is tagged "current")
+          Invoke-WebRequest -UseBasicParsing -OutFile "$d\install-zpanel-stack.ps1" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw'; 'User-Agent' = 'test' } 'https://api.github.com/repos/RusTus/sentora-installers-2027/contents/windows/server/install-zpanel-stack.ps1?ref=current'
+          (Select-String -Path "$d\install-zpanel-stack.ps1" -Pattern "Stalwart = @\{ Name = '([^']+)'").Matches[0].Groups[1].Value
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$d\install-zpanel-stack.ps1" -Unattended -MailDomain example.test
+          if ($LASTEXITCODE -ne 0) { throw "the current release's installer failed" }
+          "ok   the current release installed: $((Get-Content C:\zpanel\configs\version.txt -Raw).Trim())"
+          $mu = 'C:\zpanel\bin\mailuser.ps1'
+          powershell -NoProfile -ExecutionPolicy Bypass -File $mu add alice@example.test Alice-Pass-1234
+          powershell -NoProfile -ExecutionPolicy Bypass -File $mu add bob@example.test Bob-Pass-5678
+          python windows\server\tests\mail-test.py example.test alice@example.test Alice-Pass-1234 bob@example.test Bob-Pass-5678
+          if ($LASTEXITCODE -ne 0) { throw "mail on the current release's install failed" }
+          'ok   alice has mail (sent on 25, 587 and 465)'
+      - name: The panel's code and database (sentora-core-2027 at the branch asked for; master2027 on a push)
+        shell: powershell
+        run: |
+          $ref = '${{ inputs.core_ref }}'; if (-not $ref) { $ref = 'master2027' }
+          git clone -q --depth 1 --branch $ref https://github.com/RusTus/sentora-core-2027.git $env:RUNNER_TEMP\core
+      - name: This installer over it (as an update runs it), and everything came through
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $m1 = (Get-FileHash C:\zpanel\configs\stalwart\admin.txt).Hash
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows\server\install-zpanel-stack.ps1 -Unattended -MailDomain example.test -PanelSource $env:RUNNER_TEMP\core -PanelSqlSource $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { throw 'this installer failed over the current release' }
+          if ((Get-FileHash C:\zpanel\configs\stalwart\admin.txt).Hash -ne $m1) { throw "Stalwart's admin password changed" }
+          Get-Service Apache2, MySQL, SFTPGo, Stalwart, ClamAV, FreshClam, CoreDNS | Format-Table Name, Status -AutoSize
+          if (Get-Service Apache2, MySQL, SFTPGo, Stalwart, ClamAV, FreshClam, CoreDNS | Where-Object { $_.Status -ne 'Running' }) { throw 'a service is not running after the upgrade' }
+          $ml = powershell -NoProfile -ExecutionPolicy Bypass -File C:\zpanel\bin\mailuser.ps1 list | Out-String; $ml
+          if ($ml -notmatch 'alice@example.test') { throw 'a mailbox is gone after the upgrade' }
+          # (the mail sent before the upgrade is still in alice's inbox: read like a phone over ActiveSync)
+          python windows\server\tests\eas-test.py https://127.0.0.1/Microsoft-Server-ActiveSync alice@example.test Alice-Pass-1234 "Sent on 587"
+          if ($LASTEXITCODE -ne 0) { throw 'mail after the upgrade failed' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows\server\tests\panel-test.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'the panel does not work after the upgrade' }
+          'ok   the current release updated to this one: mailboxes, mail, passwords, the panel and the services came through'
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zpanel-logs-upgrade
+          path: C:\zpanel\logs
   stack:
     runs-on: windows-2025
     timeout-minutes: 30
