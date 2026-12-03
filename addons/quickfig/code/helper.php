@@ -20,9 +20,18 @@
  *
  * Written by RusTus, 2026-11-09
  */
-if (PHP_SAPI !== 'cli') {
+// (on Windows: the daemon's copy in the account's own folder, run by the account's own PHP over FastCGI
+// with its key, which only Apache and the panel have; the request comes in the body)
+define('QF_WIN', DIRECTORY_SEPARATOR === '\\');
+if (PHP_SAPI !== 'cli' && !(QF_WIN && PHP_SAPI === 'cgi-fcgi' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+    && basename(__DIR__) === '.quickfig')) {
     http_response_code(404);
     exit;
+}
+if (PHP_SAPI !== 'cli') {
+    header('Content-Type: application/json');
+    @set_time_limit(60);
+    @ini_set('display_errors', '0');
 }
 
 const QF_MAX_FILE = 1048576;
@@ -52,16 +61,31 @@ function qf_fail($text)
     qf_out(array('error' => $text));
 }
 
-$req = json_decode((string) stream_get_contents(STDIN), true);
+$req = json_decode((string) (PHP_SAPI === 'cli' ? stream_get_contents(STDIN) : file_get_contents('php://input')), true);
 if (!is_array($req) || !isset($req['op'], $req['home'], $req['dir'])) {
     qf_fail('bad request');
 }
-$home = realpath((string) $req['home']);
-$dir = realpath((string) $req['dir']);
+$home = qf_real((string) $req['home']);
+$dir = qf_real((string) $req['dir']);
+if (PHP_SAPI !== 'cli' && $home !== qf_real(dirname(__DIR__))) {
+    qf_fail('bad request');
+}
 if ($home === false || $dir === false || !is_dir($dir) || strpos($dir . '/', rtrim($home, '/') . '/') !== 0) {
     qf_fail('The site\'s folder is not in the account\'s own folder.');
 }
 $home = rtrim($home, '/');
+
+/**
+ * realpath() with / between the folders (Windows gives \\), so paths compare the same everywhere.
+ *
+ * @param string $path
+ * @return string|false
+ */
+function qf_real($path)
+{
+    $r = realpath($path);
+    return $r === false ? false : (QF_WIN ? str_replace('\\', '/', $r) : $r);
+}
 
 /**
  * Is the path inside the account's folder (resolved), and not a link itself?
@@ -75,7 +99,7 @@ function qf_inside($path)
     if (is_link($path)) {
         return false;
     }
-    $real = realpath($path);
+    $real = qf_real($path);
     return $real !== false && strpos($real . '/', $home . '/') === 0;
 }
 
@@ -559,7 +583,7 @@ $site = $sub === '' ? $dir : $dir . '/' . $sub;
 if (!is_dir($site) || !qf_inside($site)) {
     qf_fail('No such folder in the site.');
 }
-$site = realpath($site);
+$site = qf_real($site);
 
 // --- what is in the folder
 if ($op === 'detect') {
@@ -1150,6 +1174,9 @@ function qf_secret_files()
         'config/settings.inc.php', 'config.inc.php', 'settings.php');
 }
 
+if (($op === 'perm_scan' || $op === 'perm_fix') && QF_WIN) {
+    qf_fail('Not on Windows panels.');
+}
 if ($op === 'perm_scan' || $op === 'perm_fix') {
     $fix = $op === 'perm_fix';
     $me = function_exists('posix_geteuid') ? posix_geteuid() : -1;

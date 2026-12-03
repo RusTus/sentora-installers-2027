@@ -46,7 +46,7 @@ class quickfig_watch
         $accounts = $zdbh->query("SELECT ac_id_pk FROM x_accounts WHERE ac_enabled_in = 1 AND ac_deleted_ts IS NULL")->fetchAll(PDO::FETCH_COLUMN);
         foreach ($accounts as $uid) {
             $uid = (int) $uid;
-            if (posix_getpwnam(sys_accountphp::UserName($uid)) === false) {
+            if (quickfig::Win() ? quickfig::WinPhp(quickfig::WinName($uid)) === null : posix_getpwnam(sys_accountphp::UserName($uid)) === false) {
                 continue;
             }
             $panelUser = (string) ctrl_users::GetUserDetail($uid)['username'];

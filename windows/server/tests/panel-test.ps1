@@ -51,7 +51,7 @@ foreach ($m in @('goaccess_stats')) {
     if ((Page "/?module=$m" $null).Content -notmatch 'Unable to find requested module') { throw "module $m is not kept out on Windows" }
 }
 # --- Repo Browser: the add-on repository's list read again, zGod (Windows-ready) installed by the daemon and its page
-# loads; an add-on for Linux only (QuickFig) is refused with why
+# loads; an add-on for Linux only (Visitor Stats) is refused with why
 function RunDaemonNow { $q = Page '/?module=sentoraconfig' $null; $null = Page '/?module=sentoraconfig&action=RunDaemon' @{ csfr_token = (Token $q.Content) } }
 function RbQueue($action, $body) { $p = Page '/?module=repo_browser' $null; $b = @{ csfr_token = (Token $p.Content) }; foreach ($k in $body.Keys) { $b[$k] = $body[$k] }; $r = Page "/?module=repo_browser&action=$action" $b; $script:rbSaid = (([regex]::Matches($r.Content, '(?s)class="[^"]*(zannounce|alert)[^"]*"[^>]*>(.{0,300}?)</') | ForEach-Object { $_.Groups[2].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ' }) -join ' | ') }
 function RbLast($like) {
@@ -73,18 +73,18 @@ for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $st = RbLast '%install%zgod%'; if
 if ($st -notmatch '^done ') { throw "Repo Browser: zGod was not installed: $st (the page said: $script:rbSaid)" }
 $c = (Page '/?module=zgod' $null).Content
 if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'zGod') { throw 'Repo Browser: zGod was installed but its page does not load' }
-RbQueue 'AddModule' @{ inInstallModule = "${repo}:::quickfig" }
+RbQueue 'AddModule' @{ inInstallModule = "${repo}:::visitor_stats" }
 RunDaemonNow
-for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $st = RbLast '%install%quickfig%'; if ($st -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
-if ($st -notmatch '^failed .*does not work on Windows' -or (Test-Path "$Root\panel\modules\quickfig")) { throw "Repo Browser: QuickFig (Linux only) was not refused: $st" }
-Ok 'Repo Browser: the repository read, zGod installed from it and its page loads; QuickFig (Linux only) refused, with why'
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $st = RbLast '%install%visitor_stats%'; if ($st -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+if ($st -notmatch '^failed .*does not work on Windows' -or (Test-Path "$Root\panel\modules\visitor_stats")) { throw "Repo Browser: Visitor Stats (Linux only) was not refused: $st" }
+Ok 'Repo Browser: the repository read, zGod installed from it and its page loads; Visitor Stats (Linux only) refused, with why'
 # --- PHP-Adminer from this branch's own add-ons (served by the panel as a repository of its own, so what is tested is
 # what will be published): installed, a MySQL user of zadmin's logs in and sees its database; root is refused
 $tr = "$Root\panel\testrepo"
 New-Item -ItemType Directory -Path $tr -Force | Out-Null
 $srcRepo = Join-Path $PSScriptRoot '..\..\..\sentora-repo'
-foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
-[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`n")
+foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'quickfig.zpp', 'quickfig.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
+[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`nquickfig`n")
 # (this repository alone while PHP-Adminer and Payment Plans are installed: zppy takes a module from the first list that has it)
 $repoList = "$Root\panel\etc\zppy-cache\repo.list"
 $repoKeep = Get-Content $repoList -Raw
@@ -103,6 +103,10 @@ RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::docker_hosting' }
 RunDaemonNow
 $dhSt = ''
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $dhSt = RbLast '%install%docker_hosting%'; if ($dhSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::quickfig' }
+RunDaemonNow
+$qfSt = ''
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $qfSt = RbLast '%install%quickfig%'; if ($qfSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 [IO.File]::WriteAllText($repoList, $repoKeep)
 # (Docker Hosting: its nodes are Linux servers; the panel's side runs on Windows. Installed, its page loads, the daemon
 # runs it, and the app backups' folder is beside the panel's with Apache's account allowed to change it)
@@ -347,6 +351,48 @@ Set-Content "$($folder.FullName)\who.php" '<?php echo trim((string) shell_exec("
 $w = Site $dom '/who.php'
 if ($w -ne 'nt service\sentoraphp-zadmin') { throw "the domain's PHP runs as: $w" }
 Ok "its PHP runs as the account's own Windows account ($w), not Apache's"
+# --- QuickFig (from this branch's add-ons): its worker runs as the account's own PHP (a FastCGI request with the
+# account's key to the worker the daemon keeps in hostdata\NAME\.quickfig, closed to the account); a WordPress setting
+# saved on its page lands in wp-config.php; a junction an account plants as its .quickfig is set aside, never followed
+if ($qfSt -notmatch '^done ') { throw "QuickFig was not installed from this branch's add-ons: $qfSt" }
+$wp = $folder.FullName
+New-Item -ItemType Directory -Path "$wp\wp-includes" -Force | Out-Null
+[IO.File]::WriteAllText("$wp\wp-config.php", "<?php`ndefine('DB_NAME', 'wp');`ndefine('WP_DEBUG', false);`n`$table_prefix = 'wp_';`nrequire_once ABSPATH . 'wp-settings.php';`n")
+[IO.File]::WriteAllText("$wp\wp-settings.php", "<?php`n")
+[IO.File]::WriteAllText("$wp\wp-load.php", "<?php`n")
+[IO.File]::WriteAllText("$wp\wp-includes\version.php", "<?php`n`$wp_version = '6.9';`n")
+RunDaemonNow
+$qfDir = "$Root\hostdata\zadmin\.quickfig"
+for ($i = 0; $i -lt 40 -and -not (Test-Path "$qfDir\helper.php"); $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+if (-not (Test-Path "$qfDir\helper.php")) { throw "QuickFig: the daemon did not put its worker in $qfDir ($((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'QuickFig' | Select-Object -Last 4) -join ' / '))" }
+$qfAcl = (icacls.exe $qfDir) -join ' '
+if ($qfAcl -notmatch 'NT SERVICE\\SentoraPHP-zadmin:\(OI\)\(CI\)\(RX\)' -or $qfAcl -match 'SentoraPHP-zadmin:\(OI\)\(CI\)\(M\)|SentoraPHP-zadmin:\(I\)') { throw "QuickFig: the account may change its worker's folder: $qfAcl" }
+$c = (Page '/?module=quickfig' $null).Content
+if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:') { throw 'QuickFig: its page does not load' }
+if ($c -notmatch "site=(\d+)`"><b>$([regex]::Escape($dom))</b>") { throw "QuickFig: $dom is not in its list of sites" }
+$qfSite = $Matches[1]
+$c = (Page "/?module=quickfig&site=$qfSite" $null).Content
+if ($c -notmatch 'DISALLOW_FILE_EDIT|theme and plugin editor') { $tx = ($c -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' '); throw "QuickFig: the site's WordPress settings are not shown: $($tx.Substring(0, [Math]::Min(600, $tx.Length)))" }
+$p = Page "/?module=quickfig&site=$qfSite&action=Save" @{ csfr_token = (Token $c); q_DISALLOW_FILE_EDIT = 'on' }
+$cfg = [IO.File]::ReadAllText("$wp\wp-config.php")
+if ($cfg -notmatch "define\(\s*'DISALLOW_FILE_EDIT',\s*true\s*\)") { $tx = ($p.Content -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' '); throw "QuickFig: the setting did not reach wp-config.php ($cfg): $($tx.Substring(0, [Math]::Min(600, $tx.Length)))" }
+$owner = (Get-Acl "$wp\wp-config.php").Owner
+Ok "QuickFig: installed from this branch's add-ons, its worker in $qfDir (the account only reads it), a setting saved on its page is in wp-config.php (the file's owner: $owner)"
+# (an account that plants a junction as its .quickfig: the daemon sets it aside and changes nothing where it leads)
+$qfTarget = "$Root\configs\php"
+$aclBefore = (icacls.exe $qfTarget) -join ' '
+Remove-Item "$Root\hostdata\zadmin\.quickfig" -Recurse -Force -ErrorAction SilentlyContinue
+cmd.exe /c "mklink /J `"$Root\hostdata\zadmin\.quickfig`" `"$qfTarget`"" | Out-Null
+RunDaemonNow
+$aside = $null
+for ($i = 0; $i -lt 40 -and -not $aside; $i++) { Start-Sleep 3; $aside = Get-ChildItem "$Root\hostdata\zadmin" -Force -Filter '.quickfig-set-aside-*' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($i % 10 -eq 9) { RunDaemonNow } }
+if (-not $aside) { throw "QuickFig: a junction planted as zadmin's .quickfig was not set aside" }
+if (((icacls.exe $qfTarget) -join ' ') -ne $aclBefore) { throw "QuickFig: the rights of $qfTarget changed through the junction: $((icacls.exe $qfTarget) -join ' ')" }
+if (Test-Path "$qfTarget\helper.php") { throw "QuickFig: its worker was written through the junction into $qfTarget" }
+cmd.exe /c "rmdir `"$($aside.FullName)`"" | Out-Null
+for ($i = 0; $i -lt 40 -and -not (Test-Path "$qfDir\helper.php"); $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+if (-not (Test-Path "$qfDir\helper.php")) { throw "QuickFig: the daemon did not make zadmin's worker again after the junction" }
+Ok "QuickFig: a junction planted as an account's .quickfig is set aside; nothing changed where it led"
 # --- another PHP version for one domain (Domains page): the account's own service runs it too (its own php-cgi and
 # pool), still as the account's Windows account; back to the panel's PHP, the domain goes back
 # (a failure here is reported at the very end, so the checks after it still run)

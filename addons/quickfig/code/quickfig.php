@@ -320,6 +320,9 @@ class quickfig
      */
     static function Run($uid, array $site, $op, array $extra = array(), $asUser = false)
     {
+        if (self::Win()) {
+            return self::RunWin($uid, $site, $op, $extra);
+        }
         $home = realpath(self::Home($uid));
         if ($home === false || !preg_match('#^/[A-Za-z0-9_./-]+$#', $home)) {
             return array('error' => 'Your hosting folder does not exist yet.');
@@ -367,6 +370,303 @@ class quickfig
         proc_close($p);
         $a = json_decode($out, true);
         return is_array($a) ? $a : array('error' => 'QuickFig\'s worker gave no answer.');
+    }
+
+    /**
+     * Is this a Windows panel? (sys_versions::IsWindows, in the panels that run on Windows.)
+     *
+     * @return bool
+     */
+    static function Win()
+    {
+        return class_exists('sys_versions') && method_exists('sys_versions', 'IsWindows') && sys_versions::IsWindows();
+    }
+
+    /**
+     * Windows: the account's name for its own PHP (the panel's user name, as phpaccount.ps1 takes it).
+     *
+     * @param int $uid
+     * @return string '' when it can have none.
+     */
+    static function WinName($uid)
+    {
+        $u = ctrl_users::GetUserDetail((int) $uid);
+        $n = strtolower(trim((string) $u['username']));
+        return preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $n) ? $n : '';
+    }
+
+    /**
+     * Windows: the server's own folder (C:/zpanel), above the panel's.
+     *
+     * @return string
+     */
+    static function WinRoot()
+    {
+        return dirname(rtrim(str_replace('\\', '/', (string) ctrl_options::GetSystemOption('sentora_root')), '/'));
+    }
+
+    /**
+     * Windows: how Apache reaches the account's own PHP (its php-cgi ports and its key), read from
+     * the account's part of Apache's settings (configs/apache/php-accounts/NAME.conf, made by
+     * phpaccount.ps1), which Apache's account reads anyway.
+     *
+     * @param string $name WinName().
+     * @return array{ports:int[], key:string}|null
+     */
+    static function WinPhp($name)
+    {
+        if ($name === '') {
+            return null;
+        }
+        $conf = @file_get_contents(self::WinRoot() . '/configs/apache/php-accounts/' . $name . '.conf');
+        if (!is_string($conf) || !preg_match('#<Proxy "balancer://php-' . preg_quote($name, '#') . '">(.*?)</Proxy>#s', $conf, $b)
+            || !preg_match('#ProxyFCGISetEnvIf "true" SENTORA_KEY "([0-9a-f]{64})"#', $conf, $k)
+            || !preg_match_all('#fcgi://127\.0\.0\.1:(\d{4,5})#', $b[1], $p)) {
+            return null;
+        }
+        return array('ports' => array_map('intval', $p[1]), 'key' => $k[1]);
+    }
+
+    /** Windows: the helper's folder inside the account's own (the daemon keeps it; the account only reads it). */
+    const WIN_DIR = '.quickfig';
+
+    /**
+     * Windows: ask the worker through the account's own PHP (NT SERVICE\SentoraPHP-NAME), the way
+     * Apache does: a FastCGI request to its php-cgi with its key. The worker is the daemon's copy
+     * of helper.php in the account's folder (inside its open_basedir), so it can do only what the
+     * account itself may.
+     *
+     * @param int $uid
+     * @param array $site
+     * @param string $op
+     * @param array $extra
+     * @return array
+     */
+    static function RunWin($uid, array $site, $op, array $extra = array())
+    {
+        $home = realpath(self::Home($uid));
+        $home = $home === false ? false : rtrim(str_replace('\\', '/', $home), '/');
+        if ($home === false || !preg_match('#^[A-Za-z]:/[A-Za-z0-9_./-]+$#', $home)) {
+            return array('error' => 'Your hosting folder does not exist yet.');
+        }
+        $php = self::WinPhp(self::WinName($uid));
+        $helper = $home . '/' . self::WIN_DIR . '/helper.php';
+        if ($php === null || !is_file($helper) || @sha1_file($helper) !== @sha1_file(dirname(__FILE__) . '/helper.php')) {
+            return array('error' => 'QuickFig is being made ready for your account: try again in a few minutes.');
+        }
+        $body = json_encode(array('op' => $op, 'home' => $home, 'dir' => str_replace('\\', '/', $site['dir'])) + $extra);
+        $params = array('GATEWAY_INTERFACE' => 'CGI/1.1', 'SERVER_PROTOCOL' => 'HTTP/1.1', 'REQUEST_METHOD' => 'POST',
+            'SCRIPT_FILENAME' => $helper, 'SCRIPT_NAME' => '/' . self::WIN_DIR . '/helper.php', 'REQUEST_URI' => '/' . self::WIN_DIR . '/helper.php',
+            'DOCUMENT_ROOT' => $home, 'REDIRECT_STATUS' => '200', 'CONTENT_TYPE' => 'application/json', 'CONTENT_LENGTH' => (string) strlen($body),
+            'SERVER_NAME' => 'quickfig', 'REMOTE_ADDR' => '127.0.0.1', 'SENTORA_KEY' => $php['key']);
+        $ports = $php['ports'];
+        shuffle($ports);
+        foreach ($ports as $port) {
+            $s = @stream_socket_client('tcp://127.0.0.1:' . $port, $errno, $errstr, 3);
+            if ($s === false) {
+                continue;
+            }
+            $out = self::FastCgi($s, $params, $body, self::TIMEOUT + 5);
+            fclose($s);
+            if ($out === null) {
+                return array('error' => 'QuickFig\'s worker gave no answer.');
+            }
+            if (preg_match('#^Status:\s*403#mi', $out[0])) {
+                return array('error' => 'Your account\'s PHP refused QuickFig\'s worker.');
+            }
+            $a = json_decode($out[1], true);
+            return is_array($a) ? $a : array('error' => 'QuickFig\'s worker gave no answer.');
+        }
+        return array('error' => 'Your account\'s PHP is not running.');
+    }
+
+    /**
+     * Windows (the daemon, as SYSTEM): put the worker (helper.php) in each account's own folder, in
+     * .quickfig, a folder only Administrators and SYSTEM change and the account's PHP and Apache
+     * read; and close QuickFig's own folder (/var/lib/sentora/quickfig) to Apache except the
+     * visitor counts it shows.
+     *
+     * The account can change its own folder, so a .quickfig it made itself (or a link there) is
+     * never used: QuickFig keeps the list of the folders it made (they can not be deleted by the
+     * account once closed), a .quickfig not on it is renamed aside, and a new one is closed (icacls
+     * on the folder itself, never through a link) before it is checked and written in.
+     *
+     * @global db_driver $zdbh The panel's database connection.
+     * @return string[] What happened (for the daemon's log).
+     */
+    static function WinSync()
+    {
+        global $zdbh;
+        $log = array();
+        $sn = (string) ctrl_options::GetSystemOption('apache_sn');
+        if (!preg_match('/^[A-Za-z0-9-]{1,40}$/', $sn)) {
+            return array('QuickFig: Apache\'s service name (apache_sn) is not set: nothing done.');
+        }
+        $own = quickfig_jobs::DIR;
+        if (!is_file($own . '/win-closed')) {
+            @mkdir($own . '/agents', 0755, true);
+            if (self::Icacls($own, array('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'))
+                && self::Icacls($own . '/agents', array('/grant', 'NT SERVICE\\' . $sn . ':(OI)(CI)RX'))) {
+                @file_put_contents($own . '/win-closed', date('c'));
+            }
+        }
+        $madeFile = $own . '/win-made.json';
+        $made = is_file($madeFile) ? json_decode((string) file_get_contents($madeFile), true) : array();
+        $made = is_array($made) ? $made : array();
+        $src = dirname(__FILE__) . '/helper.php';
+        $code = (string) file_get_contents($src);
+        $changed = false;
+        foreach ($zdbh->query("SELECT ac_id_pk FROM x_accounts WHERE ac_enabled_in = 1 AND ac_deleted_ts IS NULL")->fetchAll(PDO::FETCH_COLUMN) as $uid) {
+            $name = self::WinName((int) $uid);
+            if ($name === '' || self::WinPhp($name) === null) {
+                continue;
+            }
+            $home = realpath(self::Home((int) $uid));
+            if ($home === false || is_link($home)) {
+                continue;
+            }
+            $home = rtrim(str_replace('\\', '/', $home), '/');
+            $dir = $home . '/' . self::WIN_DIR;
+            $want = strtolower($dir);
+            if (file_exists($dir) || is_link($dir)) {
+                $real = realpath($dir);
+                $ok = isset($made[$name]) && $made[$name] === $want && !is_link($dir) && is_dir($dir) && $real !== false
+                    && strtolower(str_replace('\\', '/', $real)) === $want;
+                if (!$ok) {
+                    // (not one QuickFig made, or no longer a plain folder: set aside, a new one next)
+                    @rename($dir, $dir . '-set-aside-' . date('YmdHis'));
+                    unset($made[$name]);
+                    $changed = true;
+                    $log[] = 'QuickFig: ' . $name . '\'s ' . self::WIN_DIR . ' was not QuickFig\'s own folder: renamed aside';
+                    continue;
+                }
+            } else {
+                if (!@mkdir($dir)) {
+                    continue;
+                }
+                self::Icacls($dir, array('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F',
+                    'NT SERVICE\\SentoraPHP-' . $name . ':(OI)(CI)RX', 'NT SERVICE\\' . $sn . ':(OI)(CI)RX'), true);
+                $real = realpath($dir);
+                if (is_link($dir) || !is_dir($dir) || $real === false || strtolower(str_replace('\\', '/', $real)) !== $want) {
+                    @rename($dir, $dir . '-set-aside-' . date('YmdHis'));
+                    $log[] = 'QuickFig: ' . $name . '\'s ' . self::WIN_DIR . ' changed while it was made: renamed aside';
+                    continue;
+                }
+                $made[$name] = $want;
+                $changed = true;
+            }
+            $file = $dir . '/helper.php';
+            if (!is_file($file) || is_link($file) || (string) @file_get_contents($file) !== $code) {
+                @unlink($file);
+                if (@file_put_contents($file, $code, LOCK_EX) === strlen($code)) {
+                    $log[] = 'QuickFig: the worker is ready for ' . $name;
+                }
+            }
+        }
+        if ($changed) {
+            @file_put_contents($madeFile, json_encode($made), LOCK_EX);
+        }
+        return $log;
+    }
+
+    /**
+     * Windows: icacls on a path (on the path itself, not where a link leads, with $itself).
+     *
+     * @param string $path
+     * @param string[] $args
+     * @param bool $itself
+     * @return bool
+     */
+    static function Icacls($path, array $args, $itself = false)
+    {
+        $cmd = 'icacls ' . escapeshellarg(str_replace('/', '\\', $path));
+        foreach ($args as $a) {
+            $cmd .= ' ' . escapeshellarg($a);
+        }
+        if ($itself) {
+            $cmd .= ' /L';
+        }
+        exec($cmd . ' 2>&1', $out, $rc);
+        return $rc === 0;
+    }
+
+    /**
+     * One FastCGI request (responder role) on an open connection.
+     *
+     * @param resource $s
+     * @param array $params
+     * @param string $body
+     * @param int $timeout Seconds.
+     * @return array{0:string, 1:string}|null The headers and the body, or null.
+     */
+    static function FastCgi($s, array $params, $body, $timeout)
+    {
+        $rec = function ($type, $content) {
+            return pack('CCnnCx', 1, $type, 1, strlen($content), 0) . $content;
+        };
+        $len = function ($n) {
+            return $n < 128 ? chr($n) : pack('N', $n | 0x80000000);
+        };
+        $p = '';
+        foreach ($params as $k => $v) {
+            $p .= $len(strlen($k)) . $len(strlen($v)) . $k . $v;
+        }
+        $req = $rec(1, pack('nCx5', 1, 0));
+        foreach (str_split($p, 65535) as $part) {
+            $req .= $rec(4, $part);
+        }
+        $req .= $rec(4, '');
+        foreach ($body === '' ? array() : str_split($body, 65535) as $part) {
+            $req .= $rec(5, $part);
+        }
+        $req .= $rec(5, '');
+        stream_set_timeout($s, $timeout);
+        if (@fwrite($s, $req) !== strlen($req)) {
+            return null;
+        }
+        $out = '';
+        $until = time() + $timeout;
+        while (time() <= $until) {
+            $h = self::ReadAll($s, 8);
+            if ($h === null) {
+                return null;
+            }
+            $r = unpack('Cversion/Ctype/nid/nlen/Cpad', $h);
+            $c = $r['len'] + $r['pad'] > 0 ? self::ReadAll($s, $r['len'] + $r['pad']) : '';
+            if ($c === null) {
+                return null;
+            }
+            if ($r['type'] === 6) {
+                $out .= substr($c, 0, $r['len']);
+                if (strlen($out) > 4194304) {
+                    return null;
+                }
+            } elseif ($r['type'] === 3) {
+                $cut = strpos($out, "\r\n\r\n");
+                return $cut === false ? array('', $out) : array(substr($out, 0, $cut), substr($out, $cut + 4));
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Read exactly $n bytes.
+     *
+     * @param resource $s
+     * @param int $n
+     * @return string|null
+     */
+    static function ReadAll($s, $n)
+    {
+        $b = '';
+        while (strlen($b) < $n) {
+            $c = @fread($s, $n - strlen($b));
+            if ($c === false || ($c === '' && (feof($s) || stream_get_meta_data($s)['timed_out']))) {
+                return null;
+            }
+            $b .= $c;
+        }
+        return $b;
     }
 
     /**

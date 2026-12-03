@@ -74,6 +74,9 @@ class quickfig_jobs
     {
         global $zdbh;
         self::Ensure();
+        if (quickfig::Win()) {
+            return 'Tasks with WP-CLI or bin/magento, and permission fixes, are not on Windows panels.';
+        }
         if (!isset(self::OPS[$op])) {
             return 'No such task.';
         }
@@ -169,6 +172,10 @@ class quickfig_jobs
     static function Run()
     {
         global $zdbh;
+        if (quickfig::Win()) {
+            // (no WP-CLI or bin/magento tasks on Windows: the daemon keeps each account's worker instead)
+            return quickfig::WinSync();
+        }
         self::Ensure();
         $log = array();
         $jobs = self::DIR . '/jobs';
@@ -314,6 +321,9 @@ class quickfig_jobs
      */
     static function GetWpCli()
     {
+        if (quickfig::Win()) {
+            return '';
+        }
         if (is_file(self::WPCLI) && filemtime(self::WPCLI) > time() - 30 * 86400) {
             return '';
         }

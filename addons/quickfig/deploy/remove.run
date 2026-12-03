@@ -23,6 +23,17 @@ $quickfigRemove = function () {
         echo "QuickFig: reminders not withdrawn (" . $e->getMessage() . ").\n";
     }
     $dir = '/var/lib/sentora/quickfig';
+    // (Windows: the workers QuickFig put in the accounts' folders go, only the folders it made itself, never through a link)
+    $made = is_file($dir . '/win-made.json') ? json_decode((string) file_get_contents($dir . '/win-made.json'), true) : null;
+    foreach (is_array($made) ? $made : array() as $wd) {
+        $real = is_string($wd) && !is_link($wd) && is_dir($wd) ? realpath($wd) : false;
+        if ($real !== false && strtolower(str_replace('\\', '/', $real)) === strtolower($wd) && basename($wd) === '.quickfig') {
+            @unlink($wd . '/helper.php');
+            @rmdir($wd);
+        }
+    }
+    @unlink($dir . '/win-made.json');
+    @unlink($dir . '/win-closed');
     if (is_dir($dir) && !is_link($dir)) {
         foreach (array($dir . '/jobs', $dir . '/agents', $dir) as $d) {
             foreach ((array) @scandir($d) as $f) {

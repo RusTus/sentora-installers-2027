@@ -780,7 +780,9 @@ class module_controller extends ctrl_module
         $job = function ($op, $label, $arg = '', $ask = '') {
             return self::Button('MageJob', $label, 'btn-default', array('inOp' => $op, 'inArg' => $arg), $ask);
         };
-        $tools .= '<div class="qf-tool"><b>' . self::t('Magento\'s own tools') . '</b><small>'
+        $tools .= quickfig::Win() ? '<div class="qf-tool"><b>' . self::t('Magento\'s own tools') . '</b><small>'
+            . self::t('bin/magento (flush, reindex, mode) is run over SSH or the server\'s console on Windows panels: QuickFig runs no commands there.') . '</small></div>'
+            : '<div class="qf-tool"><b>' . self::t('Magento\'s own tools') . '</b><small>'
             . self::t('Run by the server with bin/magento as your own account, in the background (within 5 minutes; the result shows below).') . '</small>'
             . '<div class="qf-btns">' . $job('mage_flush', 'Flush the caches') . $job('mage_reindex', 'Reindex')
             . ($st['mode'] === 'production' ? $job('mage_mode', 'Developer mode', 'developer', 'Switch the shop to developer mode? It is slower; use it while you work on the shop.')
@@ -894,6 +896,10 @@ class module_controller extends ctrl_module
      */
     static function Permissions()
     {
+        if (quickfig::Win()) {
+            // (on Windows each account's files are closed to the others by its own Windows account: no "anyone" rights)
+            return '';
+        }
         $site = self::Site();
         $base = './?module=quickfig&amp;site=' . (int) $site['id'] . (self::Sub() !== '' ? '&amp;sub=' . rawurlencode(self::Sub()) : '');
         $p = self::$perm;
@@ -1060,6 +1066,9 @@ class module_controller extends ctrl_module
                 . '<a class="btn btn-default btn-sm" href="./?module=sencrypt">' . self::t('Open Sencrypt SSL') . '</a></div>';
         }
         $on = stripos($home, 'https://') === 0;
+        if (quickfig::Win()) {
+            return $out . '<p>' . ($on ? self::t('WordPress uses https: its addresses start with https://.') : self::t('The site has a certificate. To switch WordPress to https, set both addresses above to https://; links already in posts and pages are changed by a plugin such as Better Search Replace (QuickFig runs no WP-CLI on Windows panels).')) . '</p></div>';
+        }
         $out .= '<p>' . ($on ? self::t('WordPress uses https: its addresses start with https://.') : self::t('The site has a certificate and the server sends http visitors to https; WordPress itself still uses http addresses (or its own setting).')) . '</p>'
             . '<p class="qf-muted">' . str_replace('%s', '<code>https://' . self::h($address) . '</code>', self::t('Switching sets both addresses to %s, then changes the http:// links in posts, pages and settings in the database to https:// (in the background, with WP-CLI). The file is kept first; the database is not: make a backup in Backups if you are unsure.')) . '</p>'
             . self::Button('Https', $on ? 'Fix the links in the database again' : 'Switch this site to https', $on ? 'btn-default' : 'btn-primary', array(),

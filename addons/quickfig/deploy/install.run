@@ -39,6 +39,13 @@ $quickfigInstall = function () {
             @chmod($d, $mode);
         }
     }
+    if (quickfig::Win()) {
+        // (Windows: no WP-CLI; each account's worker goes in its folder now, closed to the account)
+        foreach (quickfig::WinSync() as $line) {
+            echo $line . "\n";
+        }
+        return;
+    }
     $w = quickfig_jobs::GetWpCli();
     echo "QuickFig: " . ($w !== '' ? $w : 'WP-CLI is there.') . "\n";
 };
