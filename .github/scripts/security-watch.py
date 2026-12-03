@@ -7,7 +7,9 @@ Looks, and changes nothing:
      Dovecot, ProFTPD, BIND, MariaDB, OpenSSL, sudo, Roundcube, phpMyAdmin, SOGo, Matomo ...).
   2. Software Sentora ships itself (which the system's own updates do not update): Sentora's PHP
      builds, Roundcube, phpMyAdmin, Matomo, SOGo (AlmaLinux/Fedora build), OWASP CRS (ModSecurity's
-     rules) and Snuffleupagus, each against its newest release.
+     rules), Snuffleupagus, GoAccess and Tiny File Manager, each against its newest release.
+  3. What the native Windows installer downloads itself (windows/server: PHP, Apache, MySQL, ClamAV,
+     SFTPGo, Stalwart, CoreDNS, Z-Push, Python), each against its newest release of the same line.
 
 Each finding has a key. Keys listed in .github/security-watch-ack.txt (seen, and being dealt with or
 not needed) are shown but do not count; any other finding makes the run fail, so GitHub emails the
@@ -260,6 +262,85 @@ def check_sogo(w):
             w.ok.append('SOGo (%s build): built %s, after SOGo %s' % (system, a.get('updated_at', '')[:10], best[0]))
 
 
+def newest_tag(repo, pattern):
+    """The highest version among a GitHub repository's tags matching pattern (its first group is the version)."""
+    best = ''
+    for page in (1, 2, 3):
+        for t in gh('repos/%s/tags?per_page=100&page=%d' % (repo, page)):
+            m = re.match(pattern, t.get('name', ''))
+            if m and ver(m.group(1)) > ver(best):
+                best = m.group(1)
+    return best
+
+
+def check_goaccess(w):
+    m = re.search(r'goaccess-(\d+\.\d+(?:\.\d+)?)\.tar\.gz', open(os.path.join(ROOT, 'preconf', 'goaccess', 'build-goaccess.sh')).read())
+    top = newest_release('allinurl/goaccess', 'v')
+    compare(w, 'GoAccess', m.group(1), top[0] if top else '', 'goaccess-%s' % (top[0] if top else ''),
+            'Put the new goaccess-<version>.tar.gz in preconf/goaccess (and its name in build-goaccess.sh and README), then Actions > Install test.')
+
+
+def check_tinyfilemanager(w):
+    have = re.search(r'Tiny File Manager (\d+\.\d+(?:\.\d+)?)', raw(CORE, 'modules/file_manager/app/VERSION')).group(1)
+    top = newest_release('prasathmani/tinyfilemanager')
+    compare(w, 'Tiny File Manager', have, top[0] if top else '', 'tinyfilemanager-%s' % (top[0] if top else ''),
+            'Update modules/file_manager/app in sentora-core-2027 and reapply the Sentora changes listed in its VERSION file, then release.')
+
+
+# The Windows installer (windows/server/install-zpanel-stack.ps1) downloads these itself: nothing updates
+# them but a new installer with the new version and its SHA-256 in the $Pkg table.
+WIN_TODO = ('Raise %s in windows/server/install-zpanel-stack.ps1 ($Pkg: Name, Url and Sha), make install-web-stack.ps1 '
+            'again with the sed line in CLAUDE.md, push (the Windows Server test runs), then release.')
+
+
+def check_windows(w):
+    ps = open(os.path.join(ROOT, 'windows', 'server', 'install-zpanel-stack.ps1'), encoding='utf-8').read()
+
+    def pinned(key, pattern):
+        m = re.search(r"^\s*" + key + r"\s*=\s*@\{\s*Name\s*=\s*'" + pattern, ps, re.M)
+        if not m:
+            raise RuntimeError('%s not found in the $Pkg table' % key)
+        return m.group(1)
+
+    def same_line(have):
+        return '.'.join(have.split('.')[:2])
+
+    # PHP: windows.php.net lists the newest Windows build of each line
+    rel = json.loads(fetch('https://windows.php.net/downloads/releases/releases.json'))
+    for key in ('Php', 'Php84', 'Php83'):
+        have = pinned(key, r'PHP (\d+\.\d+\.\d+)')
+        new = (rel.get(same_line(have)) or {}).get('version', '')
+        compare(w, 'Windows: PHP %s' % same_line(have), have, new, 'win-php-' + new, WIN_TODO % key)
+    # Apache: Apache Lounge's build (a new build date also means rebuilt libraries, such as OpenSSL)
+    m = re.search(r"apachelounge\.com/download/(VS\d+)/binaries/httpd-(\d+\.\d+\.\d+)-(\d{6})-Win64", ps)
+    page = fetch('https://www.apachelounge.com/download/')
+    best = ''
+    for v, d in re.findall(r'httpd-(\d+\.\d+\.\d+)-(\d{6})-Win64-' + m.group(1) + r'\.zip', page):
+        if ver(v + '.' + d) > ver(best):
+            best = v + '.' + d
+    if not best:
+        raise RuntimeError('no %s build on the Apache Lounge download page' % m.group(1))
+    compare(w, 'Windows: Apache (Apache Lounge build)', m.group(2) + '.' + m.group(3), best, 'win-apache-' + best, WIN_TODO % 'Apache')
+    have = pinned('MySQL', r'MySQL (\d+\.\d+\.\d+)')
+    new = newest_tag('mysql/mysql-server', r'^mysql-(' + re.escape(same_line(have)) + r'\.\d+)$')
+    compare(w, 'Windows: MySQL %s LTS' % same_line(have), have, new, 'win-mysql-' + new, WIN_TODO % 'MySQL')
+    have = pinned('ClamAV', r'ClamAV (\d+\.\d+\.\d+)')
+    top = newest_release('Cisco-Talos/clamav', 'clamav-', same_line=same_line(have))
+    compare(w, 'Windows: ClamAV %s' % same_line(have), have, top[0] if top else '', 'win-clamav-%s' % (top[0] if top else ''), WIN_TODO % 'ClamAV')
+    for key, name, repo, prefix in (('Sftpgo', 'SFTPGo', 'drakkan/sftpgo', 'v'), ('Stalwart', 'Stalwart', 'stalwartlabs/stalwart', 'v'),
+                                    ('CoreDns', 'CoreDNS', 'coredns/coredns', 'v')):
+        have = pinned(key, name + r' (\d+\.\d+\.\d+)')
+        top = newest_release(repo, prefix)
+        compare(w, 'Windows: ' + name, have, top[0] if top else '', 'win-%s-%s' % (key.lower(), top[0] if top else ''), WIN_TODO % key)
+    have = pinned('ZPush', r'Z-Push (\d+\.\d+\.\d+)')
+    new = newest_tag('Z-Hub/Z-Push', r'^(\d+\.\d+\.\d+)$')
+    compare(w, 'Windows: Z-Push', have, new, 'win-zpush-' + new, WIN_TODO % 'ZPush')
+    have = pinned('Python', r'Python (\d+\.\d+\.\d+)')
+    new = newest_tag('python/cpython', r'^v(' + re.escape(same_line(have)) + r'\.\d+)$')
+    compare(w, 'Windows: Python %s (Matomo\'s log importer)' % same_line(have), have, new, 'win-python-' + new, WIN_TODO % 'Python')
+    w.ok.append('Windows: NSSM 2.24, AWL and php_imap are not watched (NSSM has no newer release; AWL and php_imap follow Z-Push and PHP)')
+
+
 # ----- report -------------------------------------------------------------------------------------
 
 def main():
@@ -275,6 +356,9 @@ def main():
     w.check('SOGo', lambda: check_sogo(w))
     w.check('OWASP CRS', lambda: check_crs(w))
     w.check('Snuffleupagus', lambda: check_snuffleupagus(w))
+    w.check('GoAccess', lambda: check_goaccess(w))
+    w.check('Tiny File Manager', lambda: check_tinyfilemanager(w))
+    w.check('Windows installer', lambda: check_windows(w))
 
     new = [f for f in w.findings if f[0] not in w.ack]
     old = [f for f in w.findings if f[0] in w.ack]
