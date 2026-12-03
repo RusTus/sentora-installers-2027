@@ -285,6 +285,16 @@ cat "$OUT/firewall.txt"
 
 in_box "cat /var/sentora/logs/daemon-last-run.log" > "$OUT/daemon-last-run.log" 2>&1
 
+SOGOT=0
+if ls "$DL"/sentora-sogo-*-amd64.tar.gz > /dev/null 2>&1; then
+    SOGOT=1
+    say "SOGo updates (Sentora's own build: same build, older build, a build that does not answer, the panel's Update)"
+    docker cp "$(ls "$DL"/sentora-sogo-*-amd64.tar.gz | head -1)" "$NAME:/root/sogo.tar.gz"
+    docker cp "$INST/.github/scripts/sogo-update-test.sh" "$NAME:/root/sogo-update-test.sh"
+    in_box 'bash /root/sogo-update-test.sh' > "$OUT/sogo-update-test.txt" 2>&1
+    cat "$OUT/sogo-update-test.txt"
+fi
+
 say "Result for $SYS"
 ok=1
 if [ "${FAILS:-x}" != "0" ]; then echo "::error::$SYS: the post-install check has ${FAILS:-an unreadable number of} FAIL line(s)"; ok=0; fi
@@ -299,6 +309,7 @@ if ! grep -q 'HARDENING: PASSED' "$OUT/hardening.txt" || grep -q 'HARDENING: FAI
 if ! grep -q 'ZSUDO: PASSED' "$OUT/zsudo-test.txt"; then echo "::error::$SYS: the panel's root actions (zsudo's queue) did not work (zsudo-test.txt)"; ok=0; fi
 if ! grep -q 'PHPDOMAIN: PASSED' "$OUT/php-domain-test.txt"; then echo "::error::$SYS: a domain's own PHP settings or today's PHP defaults did not pass (php-domain-test.txt)"; ok=0; fi
 if ! grep -q 'MODSEC: PASSED' "$OUT/modsec-test.txt"; then echo "::error::$SYS: ModSecurity through the Web Hardening add-on did not pass (modsec-test.txt)"; ok=0; fi
+if [ $SOGOT -eq 1 ] && ! grep -q 'SOGO-UPDATE: PASSED' "$OUT/sogo-update-test.txt"; then echo "::error::$SYS: the SOGo update path did not pass (sogo-update-test.txt)"; ok=0; fi
 if [ $AA -eq 1 ] && [ -s "$OUT/apparmor-denied.txt" ]; then echo "::error::$SYS: AppArmor refused something Sentora does (apparmor-denied.txt)"; ok=0; fi
 [ $ok -eq 1 ] && echo "$SYS: installed, post-install check without FAIL, smoke test passed, ModSecurity works"
 [ $ok -eq 1 ]

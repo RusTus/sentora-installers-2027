@@ -1218,11 +1218,12 @@ ln -s $PANEL_PATH/panel/bin/setso /usr/bin/setso
 chmod +x $PANEL_PATH/panel/bin/setzadmin
 # Checks run by hand: the bundled apps against their latest releases, and the
 # whole installation (services, jails, ports, permissions, stored passwords, TLS)
-chmod 755 $PANEL_PATH/panel/bin/sentora-notice $PANEL_PATH/panel/bin/sentora-update-check $PANEL_PATH/panel/bin/sentora-post-install-check $PANEL_PATH/panel/bin/sentora-update $PANEL_PATH/panel/bin/sentora-restore $PANEL_PATH/panel/bin/sentora-smoke-test $PANEL_PATH/panel/bin/sentora-offsite-backup $PANEL_PATH/panel/bin/sentora-file-scan $PANEL_PATH/panel/bin/sentora-panel-restore $PANEL_PATH/panel/bin/sentora-web-probe $PANEL_PATH/panel/bin/sentora-ftp-kick $PANEL_PATH/panel/bin/sentora-php-install $PANEL_PATH/panel/bin/sentora-change-domain $PANEL_PATH/panel/bin/sentora-migrate-import $PANEL_PATH/panel/bin/sentora-migrate-export $PANEL_PATH/panel/bin/sentora-matomo-setup
+chmod 755 $PANEL_PATH/panel/bin/sentora-notice $PANEL_PATH/panel/bin/sentora-update-check $PANEL_PATH/panel/bin/sentora-post-install-check $PANEL_PATH/panel/bin/sentora-update $PANEL_PATH/panel/bin/sentora-restore $PANEL_PATH/panel/bin/sentora-smoke-test $PANEL_PATH/panel/bin/sentora-offsite-backup $PANEL_PATH/panel/bin/sentora-file-scan $PANEL_PATH/panel/bin/sentora-panel-restore $PANEL_PATH/panel/bin/sentora-web-probe $PANEL_PATH/panel/bin/sentora-ftp-kick $PANEL_PATH/panel/bin/sentora-php-install $PANEL_PATH/panel/bin/sentora-sogo-install $PANEL_PATH/panel/bin/sentora-change-domain $PANEL_PATH/panel/bin/sentora-migrate-import $PANEL_PATH/panel/bin/sentora-migrate-export $PANEL_PATH/panel/bin/sentora-matomo-setup
 ln -sf $PANEL_PATH/panel/bin/sentora-web-probe /usr/local/sbin/sentora-web-probe
 # Notices to the panel's accounts from the shell or a script (see ctrl_notices)
 ln -sf $PANEL_PATH/panel/bin/sentora-notice /usr/local/sbin/sentora-notice
 ln -sf $PANEL_PATH/panel/bin/sentora-php-install /usr/local/sbin/sentora-php-install
+ln -sf $PANEL_PATH/panel/bin/sentora-sogo-install /usr/local/sbin/sentora-sogo-install
 ln -sf $PANEL_PATH/panel/bin/sentora-change-domain /usr/local/sbin/sentora-change-domain
 ln -sf $PANEL_PATH/panel/bin/sentora-matomo-setup /usr/local/sbin/sentora-matomo-setup
 ln -sf $PANEL_PATH/panel/bin/sentora-migrate-import /usr/local/sbin/sentora-migrate-import
@@ -2072,6 +2073,9 @@ else
     rm -rf "$SOGO_PREFIX"
     tar -xzf "$SOGO_STAGE/$SOGO_TAR" -C /
     chown -R root:root "$SOGO_PREFIX"
+    # which build this is (its SHA-256): the panel's daily check offers an update when the release has another
+    sha256sum "$SOGO_STAGE/$SOGO_TAR" | cut -d' ' -f1 > "$SOGO_PREFIX/BUNDLE-SHA256"
+    chmod 644 "$SOGO_PREFIX/BUNDLE-SHA256"
     echo "SOGo: $(grep -E '^(sogo|built)=' "$SOGO_PREFIX/BUILD-INFO" | tr '\n' ' ')"
     # memcached (SOGo's cache), and the system libraries the build links to that this server is missing
     # (listed by the build, one file each: dnf installs the package that has it)
@@ -2306,7 +2310,7 @@ chmod 750 "$PANEL_DATA/logs/domains"
 chown -R root:root $PANEL_PATH/panel
 find $PANEL_PATH/panel -type d -exec chmod 755 {} +
 find $PANEL_PATH/panel -type f -exec chmod 644 {} +
-chmod 755 $PANEL_PATH/panel/bin/zppy $PANEL_PATH/panel/bin/setso $PANEL_PATH/panel/bin/setzadmin $PANEL_PATH/panel/bin/sentora-notice $PANEL_PATH/panel/bin/sentora-update-check $PANEL_PATH/panel/bin/sentora-post-install-check $PANEL_PATH/panel/bin/sentora-update $PANEL_PATH/panel/bin/sentora-restore $PANEL_PATH/panel/bin/sentora-smoke-test $PANEL_PATH/panel/bin/sentora-offsite-backup $PANEL_PATH/panel/bin/sentora-file-scan $PANEL_PATH/panel/bin/sentora-panel-restore $PANEL_PATH/panel/bin/sentora-web-probe $PANEL_PATH/panel/bin/sentora-ftp-kick $PANEL_PATH/panel/bin/sentora-php-install $PANEL_PATH/panel/bin/sentora-change-domain $PANEL_PATH/panel/bin/sentora-migrate-import $PANEL_PATH/panel/bin/sentora-migrate-export $PANEL_PATH/panel/bin/sentora-matomo-setup $PANEL_PATH/panel/bin/sentora-firewall $PANEL_PATH/panel/bin/sentora-apparmor 2> /dev/null
+chmod 755 $PANEL_PATH/panel/bin/zppy $PANEL_PATH/panel/bin/setso $PANEL_PATH/panel/bin/setzadmin $PANEL_PATH/panel/bin/sentora-notice $PANEL_PATH/panel/bin/sentora-update-check $PANEL_PATH/panel/bin/sentora-post-install-check $PANEL_PATH/panel/bin/sentora-update $PANEL_PATH/panel/bin/sentora-restore $PANEL_PATH/panel/bin/sentora-smoke-test $PANEL_PATH/panel/bin/sentora-offsite-backup $PANEL_PATH/panel/bin/sentora-file-scan $PANEL_PATH/panel/bin/sentora-panel-restore $PANEL_PATH/panel/bin/sentora-web-probe $PANEL_PATH/panel/bin/sentora-ftp-kick $PANEL_PATH/panel/bin/sentora-php-install $PANEL_PATH/panel/bin/sentora-sogo-install $PANEL_PATH/panel/bin/sentora-change-domain $PANEL_PATH/panel/bin/sentora-migrate-import $PANEL_PATH/panel/bin/sentora-migrate-export $PANEL_PATH/panel/bin/sentora-matomo-setup $PANEL_PATH/panel/bin/sentora-firewall $PANEL_PATH/panel/bin/sentora-apparmor 2> /dev/null
 chown root:"$PANEL_USER" $PANEL_PATH/panel/bin/zsudo; chmod 750 $PANEL_PATH/panel/bin/zsudo
 # What the panel itself writes: its template cache. Modules and Repo Browser's
 # package cache belong to root: the panel queues module changes and the root
