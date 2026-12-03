@@ -2449,7 +2449,7 @@ switch ($Do) {
             $mcfg = Join-Path $matomo 'config\config.ini.php'
             $body = Join-Path $Tmp 'matomo-setup-page.html'
             for ($try = 1; $try -le 3; $try++) {
-                $said = @(); $bad = ''
+                $said = @(); $bad = ''; $suPage = ''
                 foreach ($st in $steps) {
                     $code = (Invoke-Native 'curl.exe' (@('-s', '-o', $body, '-w', '%{http_code}', '-c', $jar, '-b', $jar, '-H', "Host: $ServerName", '--max-time', '300') + $st[1] + @($st[0]))) -join ''
                     $step = ($st[0] -replace '^.*index\.php', '') -replace '&.*$', ''
@@ -2458,9 +2458,22 @@ switch ($Do) {
                         $txt = (Get-Content $body -Raw -ErrorAction SilentlyContinue) -replace '(?s)<(script|style).*?</\1>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' '
                         $bad = "$step answered $code`: $(if ($txt) { $txt.Substring(0, [Math]::Min(300, $txt.Length)) })"
                     }
+                    # (the super user's page goes on (302) when it made the user; shown again (200), Matomo's form says why)
+                    if ($step -eq '?action=setupSuperUser' -and $code -ne '302') {
+                        $txt = (Get-Content $body -Raw -ErrorAction SilentlyContinue) -replace '(?s)<(script|style).*?</\1>', ' '
+                        $why = ([regex]::Matches($txt, '(?s)class="[^"]*(error|alert|warning)[^"]*"[^>]*>(.*?)</')) | ForEach-Object { ($_.Groups[2].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() } | Where-Object { $_ }
+                        $suPage = "the super user's page answered $code$(if ($why) { ': ' + (($why | Select-Object -First 3) -join ' / ') })"
+                    }
                 }
                 Remove-Item $jar, $body -Force -ErrorAction SilentlyContinue
                 $hasDb = (Test-Path $mcfg) -and ((Get-Content $mcfg -Raw) -match '(?m)^\[database\]') -and ((Get-Content $mcfg -Raw) -match '(?m)^password\s*=\s*"[^"]+"')
+                # (and its super user: without it Matomo counts as not set up and its next page starts the setup again,
+                # writing a settings file without the database login)
+                if ($hasDb -and -not $bad) {
+                    $env:MYSQL_PWD = $RootPw
+                    try { $su = (Invoke-Native (Join-Path $MySQLDir 'bin\mysql.exe') @('--protocol=TCP', '-h', '127.0.0.1', '-u', 'root', '-N', '-e', "SELECT COUNT(*) FROM sentora_matomo.matomo_user WHERE login = 'sentora_admin' AND superuser_access = 1")) -join '' } finally { Remove-Item Env:\MYSQL_PWD -ErrorAction SilentlyContinue }
+                    if ($su.Trim() -ne '1') { $bad = "its super user sentora_admin was not made ($(if ($suPage) { $suPage } else { 'no reason shown' }))" }
+                }
                 if ($hasDb -and -not $bad) { break }
                 Write-Host "   NOTE Matomo's setup did not finish (try $try of 3): $(if ($bad) { $bad } else { 'its settings have no database login' })" -ForegroundColor Yellow
                 Remove-Item $mcfg -Force -ErrorAction SilentlyContinue

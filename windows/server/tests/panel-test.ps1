@@ -792,10 +792,11 @@ function SaveVhost($custom) {
     $p = Page '/?module=sentoraconfig' $null
     $null = Page '/?module=sentoraconfig&action=RunDaemon' @{ csfr_token = (Token $p.Content) }
 }
-SaveVhost 'Redirect 302 /sentora-own https://example.com/own'
+# (the lines for every website first: saving the domain starts the daemon, and a run already under way would miss them)
 $env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
 & $my --protocol=TCP -h 127.0.0.1 -u root -e "UPDATE sentora_core.x_settings SET so_value_tx='Redirect 302 /sentora-every https://example.com/every' WHERE so_name_vc='global_vhcustom';" | Out-Null
 Remove-Item Env:\MYSQL_PWD
+SaveVhost 'Redirect 302 /sentora-own https://example.com/own'
 $c = ''
 for ($i = 0; $i -lt 40 -and $c -notmatch '^302 https://example.com/own'; $i++) { Start-Sleep 3; $c = Loc $dom '/sentora-own' }
 if ($c -notmatch '^302 https://example.com/own') { throw "Apache Config: the domain's own lines are not in its site ($c)" }
