@@ -402,6 +402,26 @@ x_activesync() {
         --data-binary @"$TMP/fs.wbxml" "$u?Cmd=FolderSync&User=$MAILADDR&DeviceId=VMTEST$RND&DeviceType=VMtest")
     [ "$c" = 200 ] && [ -s "$TMP/fs.out" ] || { WHY="FolderSync answered $c"; return 1; }
 }
+x_sogo_update() { # Sentora's own SOGo build (AlmaLinux, Rocky, Fedora): the panel's Update, done by root's daemon
+    need MAILADDR "mailbox" || return $?
+    local p; p=$(dirname "$(dirname "$(sp sogo_bin)")")
+    [ -f "$p/BUILD-INFO" ] || { WHY="SOGo is the system's package here"; return 2; }
+    [ -s "$p/BUNDLE-SHA256" ] || { WHY="the installer did not note the build ($p/BUNDLE-SHA256)"; return 1; }
+    local keep; keep=$(cat "$p/BUNDLE-SHA256")
+    printf '%064d\n' 0 > "$p/BUNDLE-SHA256"   # pretend this server runs an older build
+    local r; r=$(php_panel 'echo sys_sogobundle::Check();')
+    if echo "$r" | grep -q "could not be read"; then printf '%s\n' "$keep" > "$p/BUNDLE-SHA256"; WHY="GitHub's release list could not be read"; return 2; fi
+    echo "$r" | grep -q "a new build is ready" || { printf '%s\n' "$keep" > "$p/BUNDLE-SHA256"; WHY="the check said: $r"; return 1; }
+    local t; t=$(atok mail_admin)
+    au -o "$TMP/ma.html" --data-urlencode "csfr_token=$t" "https://$FQDN/?module=mail_admin&action=UpdateSogo"
+    grep -q "within 5 minutes" "$TMP/ma.html" || { WHY="the Update button was not taken"; return 1; }
+    daemon_now || { WHY="the daemon run did not finish"; return 1; }
+    grep -q "^SOGo update: done" /var/sentora/logs/daemon-panel-run.log || { WHY="$(grep '^SOGo update' /var/sentora/logs/daemon-panel-run.log | head -1)"; return 1; }
+    [ "$(cat "$p/BUNDLE-SHA256")" = "$keep" ] || { WHY="BUNDLE-SHA256 is not the release's after the update"; return 1; }
+    [ ! -e "$p.old" ] && [ ! -e "$p.new" ] || { WHY="$p.old or $p.new left behind"; return 1; }
+    local c; c=$(curl -sk --max-time 60 --resolve "$FQDN:443:127.0.0.1" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"userName\":\"$MAILADDR\",\"password\":\"$MAILPW\",\"rememberLogin\":0}" "https://$FQDN/SOGo/connect")
+    [ "$c" = 200 ] || { WHY="web login after the update answered $c"; return 1; }
+}
 x_site_php() {
     need SITE "domains" || return $?
     need MYPW "database" || return $?
@@ -654,6 +674,7 @@ ex "Cron Manager task" x_cron
 ex "Webmail (Roundcube) login" x_webmail
 ex "SOGo: web login, CalDAV, CardDAV" x_sogo
 ex "ActiveSync: OPTIONS and FolderSync" x_activesync
+ex "SOGo update: daily check, Update button, the daemon" x_sogo_update
 ex "phpMyAdmin login" x_phpmyadmin
 ex "DNS answers for the domains" x_dns
 ex "Protected directory (password, 401, 200)" x_protect
