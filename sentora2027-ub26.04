@@ -1213,7 +1213,7 @@ getent group "$PANEL_USER" > /dev/null || groupadd -r "$PANEL_USER"
 id -u "$PANEL_USER" > /dev/null 2>&1 || useradd -r -g "$PANEL_USER" -M -d "$PANEL_PATH/panel" -s /usr/sbin/nologin -c "Sentora control panel" "$PANEL_USER"
 if ! id -u "$PANEL_USER" > /dev/null 2>&1; then
     echo -e "\nERROR: the panel's user '$PANEL_USER' could not be made (useradd: $(command -v useradd || echo 'not found')),"
-    echo "so the installation can not continue. Run the installer as root (sudo -i, or su -), then run it again."
+    echo "so the installation can not continue. Reinstall the OS (or go back to a snapshot from before), then run the installer as root (sudo -i, or su - with the dash)."
     exit 1
 fi
 usermod -a -G "$PANEL_USER,www-data" "$PANEL_USER"
@@ -1396,7 +1396,7 @@ mkdir -p $PANEL_DATA/vmail
 id -u vmail > /dev/null 2>&1 || useradd -r -g mail -d $PANEL_DATA/vmail -s /sbin/nologin -c "Virtual maildir" vmail
 if ! id -u vmail > /dev/null 2>&1; then
     echo -e "\nERROR: the mail user 'vmail' could not be made, so mail (Postfix, Dovecot) can not be set up."
-    echo "Run the installer as root (sudo -i, or su -) on a clean server, then run it again."
+    echo "Reinstall the OS (or go back to a snapshot from before), then run the installer as root (sudo -i, or su - with the dash)."
     exit 1
 fi
 chown -R vmail:mail $PANEL_DATA/vmail
