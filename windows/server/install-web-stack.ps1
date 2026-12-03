@@ -2415,8 +2415,16 @@ switch ($Do) {
         # (a settings file without the database login is a setup that broke part way: set up again; its database is
         # remade, as nothing could have been stored in it)
         $mcfg0 = Join-Path $matomo 'config\config.ini.php'
-        if ((Test-Path $mcfg0) -and ((Get-Content $mcfg0 -Raw) -notmatch '(?m)^password\s*=\s*"[^"]+"')) {
-            Write-Host "   NOTE Matomo's settings have no database login (a setup that broke part way): it is set up again" -ForegroundColor Yellow
+        # (or settings with a login but no super user in its database: installers before 2027.111 gave it an address
+        # Matomo refuses (postmaster@ a name without a dot), so none was made, and Matomo starts its setup again later.
+        # Only an answer of exactly 0 counts: a working Matomo always keeps at least one super user.)
+        $mNoSu = $false
+        if ((Test-Path $mcfg0) -and ((Get-Content $mcfg0 -Raw) -match '(?m)^password\s*=\s*"[^"]+"')) {
+            $env:MYSQL_PWD = $RootPw
+            try { $mNoSu = ((Invoke-Native (Join-Path $MySQLDir 'bin\mysql.exe') @('--protocol=TCP', '-h', '127.0.0.1', '-u', 'root', '-N', '-e', 'SELECT COUNT(*) FROM sentora_matomo.matomo_user WHERE superuser_access = 1')) -join '').Trim() -eq '0' } finally { Remove-Item Env:\MYSQL_PWD -ErrorAction SilentlyContinue }
+        }
+        if ((Test-Path $mcfg0) -and ($mNoSu -or ((Get-Content $mcfg0 -Raw) -notmatch '(?m)^password\s*=\s*"[^"]+"'))) {
+            Write-Host "   NOTE Matomo's $(if ($mNoSu) { 'database has no super user' } else { 'settings have no database login' }) (a setup that broke part way): it is set up again" -ForegroundColor Yellow
             Move-Item $mcfg0 "$mcfg0.broken-$(Get-Date -Format yyyyMMddHHmmss)" -Force
             $env:MYSQL_PWD = $RootPw
             try { $null = Invoke-Native (Join-Path $MySQLDir 'bin\mysql.exe') @('--protocol=TCP', '-h', '127.0.0.1', '-u', 'root', '-e', 'DROP DATABASE IF EXISTS sentora_matomo') } finally { Remove-Item Env:\MYSQL_PWD -ErrorAction SilentlyContinue }
@@ -2485,6 +2493,17 @@ switch ($Do) {
             }
             if (-not $hasDb -or $bad) { Fail "Matomo's setup pages did not finish (each page's answer: $($said -join ', '); $bad)." }
             Write-Utf8NoBom (Join-Path $Cfg 'panel\matomo-admin-password.txt') "sentora_admin`r`n$mAdminPw"
+            # (a new Matomo database: the panel's importer token, the accounts' tokens and its site numbers were the old
+            # one's, and Matomo locks out a token it keeps refusing. Emptied, the panel's next run makes them again, and
+            # the logs are read from the start into the new database. Each on its own: a new panel has no such tables yet.)
+            $env:MYSQL_PWD = $RootPw
+            try {
+                foreach ($sq in @("UPDATE sentora_core.x_settings SET so_value_tx = '' WHERE so_name_vc = 'matomo_importer_token'",
+                                  'UPDATE sentora_core.x_matomo_users SET mu_token_vc = NULL',
+                                  'UPDATE sentora_core.x_matomo_sites SET ms_idsite_in = 0, ms_offset_bi = 0, ms_inode_bi = 0')) {
+                    $null = Invoke-Native (Join-Path $MySQLDir 'bin\mysql.exe') @('--protocol=TCP', '-h', '127.0.0.1', '-u', 'root', '-e', $sq)
+                }
+            } finally { Remove-Item Env:\MYSQL_PWD -ErrorAction SilentlyContinue }
             Ok "Matomo set up (its own pages: $($said -join ', ')); its super user sentora_admin, the password in configs\panel\matomo-admin-password.txt"
         } else { Ok 'Matomo was set up before (configs kept)' }
         # the panel's plugin and settings (each time: a repair puts them back), as SYSTEM with the panel's PHP
