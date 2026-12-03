@@ -83,8 +83,8 @@ Ok 'Repo Browser: the repository read, zGod installed from it and its page loads
 $tr = "$Root\panel\testrepo"
 New-Item -ItemType Directory -Path $tr -Force | Out-Null
 $srcRepo = Join-Path $PSScriptRoot '..\..\..\sentora-repo'
-foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
-[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`n")
+foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
+[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`n")
 # (this repository alone while PHP-Adminer and Payment Plans are installed: zppy takes a module from the first list that has it)
 $repoList = "$Root\panel\etc\zppy-cache\repo.list"
 $repoKeep = Get-Content $repoList -Raw
@@ -99,7 +99,26 @@ RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::payment_plans' }
 RunDaemonNow
 $ppSt = ''
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $ppSt = RbLast '%install%payment_plans%'; if ($ppSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::docker_hosting' }
+RunDaemonNow
+$dhSt = ''
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $dhSt = RbLast '%install%docker_hosting%'; if ($dhSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 [IO.File]::WriteAllText($repoList, $repoKeep)
+# (Docker Hosting: its nodes are Linux servers; the panel's side runs on Windows. Installed, its page loads, the daemon
+# runs it, and the app backups' folder is beside the panel's with Apache's account allowed to change it)
+if ($dhSt -notmatch '^done ') { throw "Docker Hosting was not installed from this branch's add-ons: $dhSt (the page said: $script:rbSaid)" }
+$c = (Page '/?module=docker_hosting' $null).Content
+if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'Docker Hosting') { throw "Docker Hosting was installed but its page does not load: $(($c -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, 400))" }
+$c = (Page '/?module=docker_hosting&tab=nodes' $null).Content
+if ($c -notmatch 'sentora2027-docker-node') { throw "Docker Hosting: the Nodes tab does not show the node's install command" }
+RunDaemonNow
+$dhDir = "$Root\backups\docker-apps"
+for ($i = 0; $i -lt 40 -and -not (Test-Path $dhDir); $i++) { Start-Sleep 3 }
+if (-not (Test-Path $dhDir)) { throw "Docker Hosting: the daemon did not make its backups folder ($dhDir): $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Docker Hosting' | Select-Object -Last 4) -join ' / ')" }
+$dhAcl = (icacls.exe $dhDir) -join ' '
+if ($dhAcl -notmatch 'NT SERVICE\\Apache2:\(OI\)\(CI\)\(M\)') { throw "Docker Hosting: Apache's account may not change the backups folder: $dhAcl" }
+if (Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Docker Hosting: not run') { throw "Docker Hosting: the daemon's part stopped: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" | Select-String 'Docker Hosting: not run' | Select-Object -Last 1))" }
+Ok "Docker Hosting: installed from this branch's add-ons, its page loads with the node's install command, the daemon runs it and made $dhDir (Apache's account may change it)"
 if ($ppSt -notmatch '^done ') { throw "Payment Plans was not installed from this branch's add-ons: $ppSt (the page said: $script:rbSaid)" }
 $c = (Page '/?module=payment_plans' $null).Content
 if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'Payment Plans|Billing') { throw "Payment Plans was installed but its page does not load: $(($c -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $c.Length)))" }

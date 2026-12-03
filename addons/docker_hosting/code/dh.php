@@ -1412,14 +1412,15 @@ class dh
     }
 
     /**
-     * The command that installs the node (run as root on the new server).
+     * The command that installs the node (run as root on the new server). The address is quoted for the node's
+     * shell (bash), as Linux's escapeshellarg() does, also when the panel runs on Windows (whose PHP quotes for cmd).
      *
      * @param string $code
      * @return string
      */
     static function InstallCommand($code)
     {
-        return 'curl -fsSL ' . self::NODE_INSTALLER . ' -o sentora2027-docker-node && sudo bash sentora2027-docker-node --panel ' . escapeshellarg(self::PanelUrl())
+        return 'curl -fsSL ' . self::NODE_INSTALLER . ' -o sentora2027-docker-node && sudo bash sentora2027-docker-node --panel ' . "'" . str_replace("'", "'\\''", self::PanelUrl()) . "'"
             . ' --key ' . self::PanelKey() . ' --code ' . $code . (self::SelfSigned(self::PanelUrl()) ? ' --no-tls-check' : '');
     }
 

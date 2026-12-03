@@ -57,7 +57,25 @@ class dh_backup
     static function Dir()
     {
         $d = getenv('DH_BACKUP_DIR');
-        return $d !== false && $d !== '' ? rtrim($d, '/') : '/var/sentora/backups/docker-apps';
+        if ($d !== false && $d !== '') {
+            return rtrim($d, '/\\');
+        }
+        if (self::Win()) {
+            // (Windows: beside the panel's folder, C:\zpanel\backups\docker-apps; the off-server backup copies it)
+            $r = rtrim(str_replace('\\', '/', (string) ctrl_options::GetSystemOption('sentora_root')), '/');
+            return ($r !== '' ? dirname($r) : dirname(dirname(dirname(dirname(str_replace('\\', '/', __FILE__)))))) . '/backups/docker-apps';
+        }
+        return '/var/sentora/backups/docker-apps';
+    }
+
+    /**
+     * Whether the panel runs on Windows (a panel without sys_versions::IsWindows() is a Linux one).
+     *
+     * @return bool
+     */
+    static function Win()
+    {
+        return class_exists('sys_versions') && method_exists('sys_versions', 'IsWindows') && sys_versions::IsWindows();
     }
 
     /**
@@ -338,6 +356,18 @@ class dh_backup
      */
     static function RootDir()
     {
+        if (self::Win()) {
+            // (the daemon runs as SYSTEM; C:\zpanel is Administrators' and SYSTEM's only: the panel (Apache's service
+            // account, the setting apache_sn) may change this one folder, as the core does for the accounts' backups)
+            $d = self::Dir();
+            if (!is_dir($d) && @mkdir($d, 0700, true)) {
+                $svc = (string) ctrl_options::GetSystemOption('apache_sn');
+                if (preg_match('/^[A-Za-z0-9-]{1,40}$/', $svc)) {
+                    exec('icacls "' . str_replace('/', '\\', $d) . '" /grant "NT SERVICE\\' . $svc . ':(OI)(CI)M" 2>&1');
+                }
+            }
+            return;
+        }
         if (!function_exists('posix_getuid') || posix_getuid() !== 0) {
             return;
         }
