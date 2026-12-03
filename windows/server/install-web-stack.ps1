@@ -157,9 +157,9 @@ $Pkg = @{
                 More = @('https://windows.php.net/downloads/releases/archives/php-8.3.37-Win32-vs16-x64.zip')
                 Sha  = '07984BDCFD4391888954C2E73B1CF2C0D403CFA5FD8CB32AD60DDCD854C6B7DE'; Top = '' }
     # (the panel's Matomo reads the websites' logs with Matomo's own importer, a Python script; the SHA-256 of python.org's file)
-    Python = @{ Name = 'Python 3.13.17 (embeddable, for Matomo''s log importer)'
-                Url  = 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip'
-                Sha  = '9E35319BFFEDAB8B36AD44D8F377CB4F1733BCEC257A0B6D04D94F01486DDB38'; Top = '' }
+    Python = @{ Name = 'Python 3.14.10 (embeddable, for Matomo''s log importer)'
+                Url  = 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip'
+                Sha  = '90905E64A840557D8C1BC4F5B74DB3D7EE85E3FFB217611CAC1C7813ACEA4159'; Top = '' }
     PhpImap = @{ Name = 'php_imap 1.0.3 for PHP 8.5 (for Z-Push)'
                 Url  = 'https://downloads.php.net/~windows/pecl/releases/imap/1.0.3/php_imap-1.0.3-8.5-ts-vs17-x64.zip'
                 Sha  = 'FAC1258FFAB3425411770FDB0B1BFDD66F51EECBF22345AA259AEC4CA873C342'; Top = '' }
@@ -2424,6 +2424,8 @@ switch ($Do) {
         if (-not (Test-Path (Join-Path $matomo 'config\config.ini.php'))) {
             foreach ($d in @('tmp', 'config')) { $md = Join-Path $matomo $d; if (-not (Test-Path $md)) { New-Item -ItemType Directory -Path $md | Out-Null }; Grant-Apache $md 'M' }
             $mPw = New-Password; $mAdminPw = New-Password
+            # (Matomo refuses an address without a dot after @, such as the computer's own name: then no super user is made)
+            $mEmail = 'postmaster@' + $(if ($MailDomain) { $MailDomain } elseif ($ServerName -match '\.') { $ServerName.ToLower() } else { ($ServerName.ToLower() -replace '[^a-z0-9-]', '') + '.local' })
             $q = "CREATE DATABASE IF NOT EXISTS sentora_matomo CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;"
             foreach ($h in @('localhost', '127.0.0.1')) {
                 $q += " CREATE USER IF NOT EXISTS 'matomo'@'$h' IDENTIFIED BY '$mPw'; ALTER USER 'matomo'@'$h' IDENTIFIED BY '$mPw'; GRANT ALL PRIVILEGES ON sentora_matomo.* TO 'matomo'@'$h';"
@@ -2438,7 +2440,7 @@ switch ($Do) {
                 @($mi, @()), @("$mi`?action=systemCheck", @()),
                 @("$mi`?action=databaseSetup", @('--data-urlencode', "password=$mPw", '-d', 'host=127.0.0.1&username=matomo&dbname=sentora_matomo&tables_prefix=matomo_&adapter=PDO\MYSQL&schema=Mysql&submit=Next')),
                 @("$mi`?action=tablesCreation&module=Installation", @()),
-                @("$mi`?action=setupSuperUser&module=Installation", @('--data-urlencode', "password=$mAdminPw", '--data-urlencode', "password_bis=$mAdminPw", '-d', "login=sentora_admin&email=postmaster@$ServerName&subscribe_newsletter_piwikorg=0&subscribe_newsletter_professionalservices=0&submit=Next")),
+                @("$mi`?action=setupSuperUser&module=Installation", @('--data-urlencode', "password=$mAdminPw", '--data-urlencode', "password_bis=$mAdminPw", '--data-urlencode', "email=$mEmail", '-d', "login=sentora_admin&subscribe_newsletter_piwikorg=0&subscribe_newsletter_professionalservices=0&submit=Next")),
                 @("$mi`?action=firstWebsiteSetup&module=Installation", @('-d', "siteName=$ServerName&url=http://$ServerName&timezone=UTC&ecommerce=0&submit=Next")),
                 @("$mi`?action=trackingCode&module=Installation&site_idSite=1&site_name=$ServerName", @()),
                 @("$mi`?action=finished&module=Installation&site_idSite=1&site_name=$ServerName", @('-d', 'do_not_track=1&anonymise_ip=1&submit=Continue'))
@@ -2461,7 +2463,7 @@ switch ($Do) {
                     # (the super user's page goes on (302) when it made the user; shown again (200), Matomo's form says why)
                     if ($step -eq '?action=setupSuperUser' -and $code -ne '302') {
                         $txt = (Get-Content $body -Raw -ErrorAction SilentlyContinue) -replace '(?s)<(script|style).*?</\1>', ' '
-                        $why = ([regex]::Matches($txt, '(?s)class="[^"]*(error|alert|warning)[^"]*"[^>]*>(.*?)</')) | ForEach-Object { ($_.Groups[2].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() } | Where-Object { $_ }
+                        $why = ([regex]::Matches($txt, '(?s)<div class="[^"]*\b(alert|error)\b[^"]*"[^>]*>(.*?)</div>')) | ForEach-Object { ($_.Groups[2].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() } | Where-Object { $_ }
                         $suPage = "the super user's page answered $code$(if ($why) { ': ' + (($why | Select-Object -First 3) -join ' / ') })"
                     }
                 }

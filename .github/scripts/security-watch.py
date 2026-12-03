@@ -336,14 +336,13 @@ def check_windows(w):
     have = pinned('ZPush', r'Z-Push (\d+\.\d+\.\d+)')
     new = newest_tag('Z-Hub/Z-Push', r'^(\d+\.\d+\.\d+)$')
     compare(w, 'Windows: Z-Push', have, new, 'win-zpush-' + new, WIN_TODO % 'ZPush')
-    # Python: the newest of the pinned line that python.org has a Windows (embeddable) build of (a line's last fixes
-    # come as source only). It stays on its line: Python 3.14 broke Matomo's setup and log import in the Windows test
-    # (2026-12-03), so a move to a newer line is a change of its own, tried in the Windows Server test first.
+    # Python: only versions python.org has a Windows (embeddable) build of; a line's last fixes come as source only,
+    # then the table moves to the newest line
     have = pinned('Python', r'Python (\d+\.\d+\.\d+)')
     tags = set()
     for page in (1, 2, 3):
         for t in gh('repos/python/cpython/tags?per_page=100&page=%d' % page):
-            m = re.match(r'^v(' + re.escape(same_line(have)) + r'\.\d+)$', t.get('name', ''))
+            m = re.match(r'^v(3\.\d+\.\d+)$', t.get('name', ''))
             if m and ver(m.group(1)) >= ver(have):
                 tags.add(m.group(1))
     new = ''
@@ -355,7 +354,7 @@ def check_windows(w):
             break
         except urllib.error.HTTPError:
             continue
-    compare(w, 'Windows: Python %s (Matomo\'s log importer; newest with a Windows build)' % same_line(have), have, new, 'win-python-' + new, WIN_TODO % 'Python')
+    compare(w, 'Windows: Python (Matomo\'s log importer; newest with a Windows build)', have, new, 'win-python-' + new, WIN_TODO % 'Python')
     w.ok.append('Windows: NSSM 2.24, AWL and php_imap are not watched (NSSM has no newer release; AWL and php_imap follow Z-Push and PHP)')
 
 
