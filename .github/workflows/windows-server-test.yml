@@ -162,7 +162,11 @@ jobs:
           # (the update installs the release over this test's newer build: when the release has an older version of a
           # program, that would be a step back no server takes, and some data does not go back (Stalwart's). The way
           # forward, the release's install updated to this one, is the job "upgrade".)
-          $old = (Invoke-WebRequest -UseBasicParsing -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw'; 'User-Agent' = 'test' } 'https://api.github.com/repos/RusTus/sentora-installers-2027/contents/windows/server/install-zpanel-stack.ps1?ref=current').Content
+          # (the release's installer, from its sentora-windows-server.zip as servers get it)
+          $rz = Join-Path $env:RUNNER_TEMP 'release-win.zip'; $rd = Join-Path $env:RUNNER_TEMP 'release-win'
+          Invoke-WebRequest -UseBasicParsing -OutFile $rz 'https://github.com/RusTus/sentora-installers-2027/releases/download/current/sentora-windows-server.zip'
+          Expand-Archive $rz $rd -Force
+          $old = Get-Content (Join-Path $rd 'install-zpanel-stack.ps1') -Raw
           function Pins($t) { $h = @{}; foreach ($m in [regex]::Matches($t, "(?m)^\s*(\w+)\s*=\s*@\{\s*Name\s*=\s*'[^']*?(\d+\.\d+(?:\.\d+){0,2})")) { $h[$m.Groups[1].Value] = [version]$m.Groups[2].Value }; $h }
           $po = Pins $old; $pn = Pins (Get-Content windows\server\install-zpanel-stack.ps1 -Raw)
           $back = @($pn.Keys | Where-Object { $po.ContainsKey($_) -and $po[$_] -lt $pn[$_] } | ForEach-Object { "$_ $($pn[$_]) -> $($po[$_])" })
@@ -254,8 +258,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $d = Join-Path $env:RUNNER_TEMP 'release'; New-Item -ItemType Directory -Path $d | Out-Null
-          # (the file byte for byte: the current release's commit is tagged "current")
-          Invoke-WebRequest -UseBasicParsing -OutFile "$d\install-zpanel-stack.ps1" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github.raw'; 'User-Agent' = 'test' } 'https://api.github.com/repos/RusTus/sentora-installers-2027/contents/windows/server/install-zpanel-stack.ps1?ref=current'
+          # (the release's installer, from its sentora-windows-server.zip as servers get it)
+          Invoke-WebRequest -UseBasicParsing -OutFile "$d\w.zip" 'https://github.com/RusTus/sentora-installers-2027/releases/download/current/sentora-windows-server.zip'
+          Expand-Archive "$d\w.zip" $d -Force
           (Select-String -Path "$d\install-zpanel-stack.ps1" -Pattern "Stalwart = @\{ Name = '([^']+)'").Matches[0].Groups[1].Value
           powershell -NoProfile -ExecutionPolicy Bypass -File "$d\install-zpanel-stack.ps1" -Unattended -MailDomain example.test
           if ($LASTEXITCODE -ne 0) { throw "the current release's installer failed" }
