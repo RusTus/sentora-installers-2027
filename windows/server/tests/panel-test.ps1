@@ -1491,7 +1491,8 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
         $sc = $null
         for ($i = 0; $i -lt 4; $i++) { $null = SpamLands 'vip@outside.example' $true; $sc = $script:lastScore; if ($sc -ne $null -and $sc -lt 0) { break }; MailRun; Start-Sleep 5 }
         if ($sc -eq $null -or $sc -ge 0) { throw "SpamAV Admin: spam from an always-allowed sender scored $sc (daemon: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'SpamAV' | Select-Object -Last 3) -join ' / '))" }
-        $at = SpamLands 'someone@pest.example' $false; $sb = $script:lastScore
+        $sb = $null
+        for ($i = 0; $i -lt 4; $i++) { $at = SpamLands 'someone@pest.example' $false; $sb = $script:lastScore; if ($sb -ne $null -and $sb -ge 50) { break }; MailRun; Start-Sleep 5 }
         if ($sb -eq $null -or $sb -lt 50 -or $at -ne 'Junk Mail') { throw "SpamAV Admin: a plain message from an always-blocked domain scored $sb and went to $at" }
     } finally { $saddr = $keepBox; $spw = $keepPw }
     SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_allow_from = ''; sa_block_from = '' }
