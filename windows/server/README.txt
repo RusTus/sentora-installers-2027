@@ -3,7 +3,7 @@ Download: sentora-windows-server.zip from https://github.com/RusTus/sentora-inst
 
 install-zpanel-stack.ps1: Apache 2.4.71, PHP 8.5.13 (and 8.4.28, 8.3.37 for websites that choose them), MySQL 8.4.13,
 FTP (SFTPGo), mail (Stalwart, Roundcube webmail, ActiveSync for phones), DNS (CoreDNS), Matomo web analytics (with
-Python 3.13 for its log importer) and the Sentora panel into C:\zpanel (Windows Server 2022/2025).
+Python 3.14 for its log importer) and the Sentora panel into C:\zpanel (Windows Server 2022/2025).
 Services: Apache2, MySQL, SFTPGo, Stalwart, ClamAV, FreshClam, CoreDNS. An install with the older ZPanelApache / ZPanelMySQL names is moved over; data kept.
 
 Two installers in this zip, the same file but for one line:

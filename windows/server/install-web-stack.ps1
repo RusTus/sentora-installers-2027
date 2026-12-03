@@ -124,9 +124,9 @@ $Pkg = @{
                 Url  = 'https://github.com/drakkan/sftpgo/releases/download/v2.7.6/sftpgo_v2.7.6_windows_x86_64.exe'
                 Sha  = '63D29355DBCB7690BA1A2F58A4F8E6DB4320275C056E9D48141D258204BEC31B'; Top = '' }
     # (mail; checksums taken 2026-11-23 from the official files: these projects publish none for Windows)
-    Stalwart = @{ Name = 'Stalwart 1.1.1 (mail server)'
-                Url  = 'https://github.com/stalwartlabs/stalwart/releases/download/v1.1.1/stalwart-x86_64-pc-windows-msvc.zip'
-                Sha  = '4275B825026E8093EFC998C12B130C95EC7BACE7FC60FE2C24B19FF9E3FC7E14'; Top = '' }
+    Stalwart = @{ Name = 'Stalwart 1.2.2 (mail server)'
+                Url  = 'https://github.com/stalwartlabs/stalwart/releases/download/v1.2.2/stalwart-x86_64-pc-windows-msvc.zip'
+                Sha  = '3B8299159965FCF71D745FB6734E75E8E00A13F81316BDE0B3E5DA2A7C2F35FB'; Top = '' }
     Nssm   = @{ Name = 'NSSM 2.24 (runs Stalwart as a service)'
                 Url  = 'https://nssm.cc/release/nssm-2.24.zip'
                 More = @('https://web.archive.org/web/2024id_/https://nssm.cc/release/nssm-2.24.zip')
@@ -157,9 +157,9 @@ $Pkg = @{
                 More = @('https://windows.php.net/downloads/releases/archives/php-8.3.37-Win32-vs16-x64.zip')
                 Sha  = '07984BDCFD4391888954C2E73B1CF2C0D403CFA5FD8CB32AD60DDCD854C6B7DE'; Top = '' }
     # (the panel's Matomo reads the websites' logs with Matomo's own importer, a Python script; the SHA-256 of python.org's file)
-    Python = @{ Name = 'Python 3.13.9 (embeddable, for Matomo''s log importer)'
-                Url  = 'https://www.python.org/ftp/python/3.13.9/python-3.13.9-embed-amd64.zip'
-                Sha  = '91D828C2DA3A029B41699E918674A0CB379C02CF20DAB9C501306885F837402A'; Top = '' }
+    Python = @{ Name = 'Python 3.14.10 (embeddable, for Matomo''s log importer)'
+                Url  = 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip'
+                Sha  = '90905E64A840557D8C1BC4F5B74DB3D7EE85E3FFB217611CAC1C7813ACEA4159'; Top = '' }
     PhpImap = @{ Name = 'php_imap 1.0.3 for PHP 8.5 (for Z-Push)'
                 Url  = 'https://downloads.php.net/~windows/pecl/releases/imap/1.0.3/php_imap-1.0.3-8.5-ts-vs17-x64.zip'
                 Sha  = 'FAC1258FFAB3425411770FDB0B1BFDD66F51EECBF22345AA259AEC4CA873C342'; Top = '' }
@@ -2402,7 +2402,12 @@ switch ($Do) {
     if ($WithPanel -and (Test-Path (Join-Path $matomo 'index.php'))) {
         Say 'Matomo web analytics (etc\apps\matomo)'
         $pyDir = Join-Path $Bin 'python'
-        if (-not (Test-Path (Join-Path $pyDir 'python.exe'))) {
+        # (installed, or replaced when it is another version than the table's: python.org's Windows builds of a line end
+        # before its security fixes do, so the table moves to the newest line that still has them)
+        $pyExe = Join-Path $pyDir 'python.exe'
+        $pyWant = ([regex]::Match($Pkg.Python.Name, '^Python (\S+)')).Groups[1].Value
+        $pyHave = if (Test-Path $pyExe) { ((Invoke-Native $pyExe @('--version')) -join '') -replace '^Python\s+', '' } else { '' }
+        if ($pyHave.Trim() -ne $pyWant) {
             $pz = Get-Verified $Pkg.Python
             Expand-Into $pz $Pkg.Python.Top $pyDir
         }

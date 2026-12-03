@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -275,8 +276,8 @@ def newest_tag(repo, pattern):
 
 def check_goaccess(w):
     m = re.search(r'goaccess-(\d+\.\d+(?:\.\d+)?)\.tar\.gz', open(os.path.join(ROOT, 'preconf', 'goaccess', 'build-goaccess.sh')).read())
-    top = newest_release('allinurl/goaccess', 'v')
-    compare(w, 'GoAccess', m.group(1), top[0] if top else '', 'goaccess-%s' % (top[0] if top else ''),
+    new = newest_tag('allinurl/goaccess', r'^v(\d+\.\d+(?:\.\d+)?)$')   # (GoAccess tags its releases, no GitHub releases)
+    compare(w, 'GoAccess', m.group(1), new, 'goaccess-' + new,
             'Put the new goaccess-<version>.tar.gz in preconf/goaccess (and its name in build-goaccess.sh and README), then Actions > Install test.')
 
 
@@ -335,9 +336,25 @@ def check_windows(w):
     have = pinned('ZPush', r'Z-Push (\d+\.\d+\.\d+)')
     new = newest_tag('Z-Hub/Z-Push', r'^(\d+\.\d+\.\d+)$')
     compare(w, 'Windows: Z-Push', have, new, 'win-zpush-' + new, WIN_TODO % 'ZPush')
+    # Python: only versions python.org has a Windows (embeddable) build of; a line's last fixes come as source only,
+    # then the table moves to the newest line
     have = pinned('Python', r'Python (\d+\.\d+\.\d+)')
-    new = newest_tag('python/cpython', r'^v(' + re.escape(same_line(have)) + r'\.\d+)$')
-    compare(w, 'Windows: Python %s (Matomo\'s log importer)' % same_line(have), have, new, 'win-python-' + new, WIN_TODO % 'Python')
+    tags = set()
+    for page in (1, 2, 3):
+        for t in gh('repos/python/cpython/tags?per_page=100&page=%d' % page):
+            m = re.match(r'^v(3\.\d+\.\d+)$', t.get('name', ''))
+            if m and ver(m.group(1)) >= ver(have):
+                tags.add(m.group(1))
+    new = ''
+    for v in sorted(tags, key=ver, reverse=True):
+        try:
+            urllib.request.urlopen(urllib.request.Request('https://www.python.org/ftp/python/%s/python-%s-embed-amd64.zip' % (v, v),
+                                   method='HEAD', headers={'User-Agent': 'sentora-security-watch'}), timeout=30).close()
+            new = v
+            break
+        except urllib.error.HTTPError:
+            continue
+    compare(w, 'Windows: Python (Matomo\'s log importer; newest with a Windows build)', have, new, 'win-python-' + new, WIN_TODO % 'Python')
     w.ok.append('Windows: NSSM 2.24, AWL and php_imap are not watched (NSSM has no newer release; AWL and php_imap follow Z-Push and PHP)')
 
 
