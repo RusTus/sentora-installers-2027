@@ -601,7 +601,7 @@ class module_controller extends ctrl_module
         }
         $recipes = apps::Recipes();
         $app = isset($_GET['app']) && is_string($_GET['app']) ? $_GET['app'] : (self::$again ? self::Post('inApp') : '');
-        if ($app === 'git') {
+        if ($app === 'git' && isset($recipes['git'])) {
             return $out . self::GitForm($recipes['git']);
         }
         if (isset($recipes[$app])) {

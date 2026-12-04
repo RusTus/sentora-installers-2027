@@ -20,6 +20,19 @@ $appsRemove = function () {
     } catch (Exception $e) {
     }
     $dir = '/var/lib/sentora/apps';
+    // (a Windows panel: the .apps folders Apps made in the accounts' folders)
+    $made = is_file($dir . '/win-made.json') ? json_decode((string) file_get_contents($dir . '/win-made.json'), true) : null;
+    if (is_array($made)) {
+        require_once dirname(__FILE__) . '/../code/apps.php';
+        foreach ($made as $path) {
+            if (is_string($path) && basename($path) === apps_win::DIR && is_dir($path) && !is_link($path)) {
+                apps_win::RemoveTree($path);
+            }
+        }
+        foreach (array('win-made.json', 'win-closed') as $f) {
+            @unlink($dir . '/' . $f);
+        }
+    }
     if (is_dir($dir) && !is_link($dir)) {
         foreach (array($dir . '/jobs', $dir . '/packages', $dir) as $d) {
             foreach ((array) @scandir($d) as $f) {

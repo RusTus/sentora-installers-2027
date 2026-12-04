@@ -43,5 +43,11 @@ $appsInstall = function () {
     echo "Apps: " . ($w !== '' ? $w : 'WP-CLI is there.') . "\n";
     $v = apps_jobs::GetVersions();
     echo $v !== '' ? $v . "\n" : "Apps: latest versions read.\n";
+    // (a Windows panel: Apps' folder closed, its scripts in each account's .apps folder)
+    if (apps_win::On()) {
+        foreach (apps_win::Sync() as $line) {
+            echo $line . "\n";
+        }
+    }
 };
 $appsInstall();

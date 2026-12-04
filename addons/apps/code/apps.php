@@ -11,6 +11,8 @@
  *
  * Written by RusTus, 2026-11-09
  */
+require_once dirname(__FILE__) . '/win.php';
+
 class apps
 {
     /** Seconds the worker may take. */
@@ -28,7 +30,7 @@ class apps
     static function Recipes()
     {
         $v = self::Latest();
-        return array(
+        $all = array(
             'wordpress' => array(
                 'name' => 'WordPress',
                 'desc' => 'Websites and blogs: the most used website software, with thousands of themes and plugins. It updates itself (security and small updates).',
@@ -87,6 +89,8 @@ class apps
                 'disk' => 100 * 1048576,
             ),
         );
+        // (a Windows panel: WordPress and OpenCart; Snipe-IT and Git deploy need git, ssh and Composer as the account)
+        return apps_win::On() ? array_intersect_key($all, array_flip(apps_win::APPS)) : $all;
     }
 
     /**
@@ -342,6 +346,11 @@ class apps
      */
     static function Run($uid, array $site, $op, array $extra = array(), $asUser = false)
     {
+        if (apps_win::On()) {
+            // (a Windows panel: always as the account's own PHP)
+            return apps_win::Call($uid, 'helper.php', array('op' => $op, 'home' => (string) apps_win::Home($uid), 'dir' => str_replace('\\', '/', (string) $site['dir']),
+                'welcome' => self::WelcomeHash()) + $extra, self::TIMEOUT + 5);
+        }
         $home = realpath(self::Home($uid));
         if ($home === false || !preg_match('#^/[A-Za-z0-9_./-]+$#', $home)) {
             return array('error' => 'Your hosting folder does not exist yet.');

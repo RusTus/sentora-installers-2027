@@ -83,8 +83,8 @@ Ok 'Repo Browser: the repository read, zGod installed from it and its page loads
 $tr = "$Root\panel\testrepo"
 New-Item -ItemType Directory -Path $tr -Force | Out-Null
 $srcRepo = Join-Path $PSScriptRoot '..\..\..\sentora-repo'
-foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'quickfig.zpp', 'quickfig.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
-[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`nquickfig`n")
+foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'quickfig.zpp', 'quickfig.xml', 'apps.zpp', 'apps.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
+[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`nquickfig`napps`n")
 # (this repository alone while PHP-Adminer and Payment Plans are installed: zppy takes a module from the first list that has it)
 $repoList = "$Root\panel\etc\zppy-cache\repo.list"
 $repoKeep = Get-Content $repoList -Raw
@@ -107,6 +107,10 @@ RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::quickfig' }
 RunDaemonNow
 $qfSt = ''
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $qfSt = RbLast '%install%quickfig%'; if ($qfSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::apps' }
+RunDaemonNow
+$apSt = ''
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $apSt = RbLast '%install%apps%'; if ($apSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 [IO.File]::WriteAllText($repoList, $repoKeep)
 # (Docker Hosting: its nodes are Linux servers; the panel's side runs on Windows. Installed, its page loads, the daemon
 # runs it, and the app backups' folder is beside the panel's with Apache's account allowed to change it)
@@ -393,6 +397,48 @@ cmd.exe /c "rmdir `"$($aside.FullName)`"" | Out-Null
 for ($i = 0; $i -lt 40 -and -not (Test-Path "$qfDir\helper.php"); $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
 if (-not (Test-Path "$qfDir\helper.php")) { throw "QuickFig: the daemon did not make zadmin's worker again after the junction" }
 Ok "QuickFig: a junction planted as an account's .quickfig is set aside; nothing changed where it led"
+# --- Apps (from this branch's add-ons): WordPress installed into a folder of the domain through its page, by Apps'
+# worker as the account's own PHP (hostdata\NAME\.apps, closed to the account; the task on its input, never on a command
+# line); the site serves it, its files are the account's; removed again, its folder goes and its database too
+if ($apSt -notmatch '^done ') { throw "Apps was not installed from this branch's add-ons: $apSt" }
+RunDaemonNow
+$apDir = "$Root\hostdata\zadmin\.apps"
+for ($i = 0; $i -lt 40 -and -not (Test-Path "$apDir\worker.php"); $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+if (-not (Test-Path "$apDir\worker.php")) { throw "Apps: the daemon did not put its worker in $apDir ($((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Apps' | Select-Object -Last 4) -join ' / '))" }
+$apAcl = (icacls.exe $apDir) -join ' '
+if ($apAcl -notmatch 'NT SERVICE\\SentoraPHP-zadmin:\(OI\)\(CI\)\(RX\)' -or $apAcl -match 'SentoraPHP-zadmin:\(OI\)\(CI\)\(M\)|SentoraPHP-zadmin:\(I\)') { throw "Apps: the account may change its worker's folder: $apAcl" }
+$c = (Page '/?module=apps' $null).Content
+if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'Install WordPress' -or $c -notmatch 'Install OpenCart') { throw 'Apps: its page does not load, or does not offer WordPress and OpenCart' }
+if ($c -match 'Install Snipe-IT|Deploy from Git') { throw 'Apps: Snipe-IT or Git deploy is offered on Windows' }
+$c = (Page '/?module=apps&app=wordpress' $null).Content
+if ($c -notmatch "<option value=`"(\d+)`"[^>]*>$([regex]::Escape($dom)) \(PHP") { throw "Apps: $dom is not among the websites of the install form" }
+$apSite = $Matches[1]
+$apPass = 'Apps-test-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+$p = Page '/?module=apps&action=Install' @{ csfr_token = (Token $c); inApp = 'wordpress'; inSite = $apSite; inFolder = 'blog'; inTitle = 'Apps test blog'; inAdmin = 'blogowner'; inEmail = 'owner@example.net'; inPass = $apPass; inPass2 = $apPass }
+$said = ([regex]::Matches($p.Content, '(?s)class="ap-msg[^"]*"[^>]*>(.*?)</div>') | ForEach-Object { ($_.Groups[1].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() }) -join ' / '
+if ($said -notmatch 'is being installed') { throw "Apps: the install was not taken: $said" }
+$apId = PpSql "SELECT ap_id_pk FROM sentora_core.x_apps WHERE ap_sub_vc = 'blog' AND ap_deleted_in IS NULL ORDER BY ap_id_pk DESC LIMIT 1"
+$apState = ''
+for ($i = 0; $i -lt 100; $i++) { Start-Sleep 6; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $apId"; if ($apState -in @('ready', 'failed')) { break }; if ($i % 5 -eq 4) { RunDaemonNow } }
+$apOut = PpSql "SELECT REPLACE(ap_out_tx, '\n', ' / ') FROM sentora_core.x_apps WHERE ap_id_pk = $apId"
+if ($apState -ne 'ready') { throw "Apps: WordPress was not installed (state $apState): $apOut (daemon: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Apps' | Select-Object -Last 4) -join ' / '))" }
+if ($apOut -notmatch 'verifies against checksums' -or $apOut -notmatch 'password is the one you chose' -or $apOut -match 'Admin password: \w{6}') { throw "Apps: WordPress's install did not do every step: $apOut" }
+$blog = Join-Path $folder.FullName 'blog'
+$apPage = Site $dom '/blog/'
+if ($apPage -notmatch 'Apps test blog') { throw "Apps: the new WordPress is not served at http://$dom/blog/: $($apPage.Substring(0, [Math]::Min(300, $apPage.Length)))" }
+if ((Site $dom '/blog/wp-login.php') -notmatch 'user_login') { throw 'Apps: its login page is not served' }
+$owner = (Get-Acl "$blog\wp-config.php").Owner
+if ($owner -notmatch 'SentoraPHP-zadmin') { throw "Apps: wp-config.php was not written by the account's own PHP (its owner: $owner)" }
+$apVer = PpSql "SELECT ap_version_vc FROM sentora_core.x_apps WHERE ap_id_pk = $apId"
+if (Get-ChildItem "$Root\hostdata\zadmin\tmp" -Filter "apps-task-$apId.*" -ErrorAction SilentlyContinue) { throw 'Apps: the task files were left in the account''s tmp folder' }
+Ok "Apps: installed from this branch's add-ons; WordPress $apVer installed at http://$dom/blog/ through its page by the account's own PHP (wp-config.php's owner: $owner), checked against wordpress.org"
+$c = (Page '/?module=apps' $null).Content
+$p = Page '/?module=apps&action=Remove' @{ csfr_token = (Token $c); inId = $apId }
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $apId"; if ($apState -in @('removed', 'failed')) { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+if ($apState -ne 'removed' -or (Test-Path $blog)) { throw "Apps: WordPress was not removed (state $apState, folder there: $(Test-Path $blog)): $(PpSql "SELECT ap_out_tx FROM sentora_core.x_apps WHERE ap_id_pk = $apId")" }
+$apDb = PpSql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zadmin\_wp%'"
+if ($apDb -ne '0') { throw "Apps: the removed app's database is still there" }
+Ok 'Apps: removed on its page: its folder and its database are gone'
 # --- another PHP version for one domain (Domains page): the account's own service runs it too (its own php-cgi and
 # pool), still as the account's Windows account; back to the panel's PHP, the domain goes back
 # (a failure here is reported at the very end, so the checks after it still run)

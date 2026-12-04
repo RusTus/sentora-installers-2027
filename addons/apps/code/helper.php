@@ -4,7 +4,9 @@
  * The Apps worker: looks into a site's folder for the panel and the daemon. Run only from the
  * command line, confined to the account's folder (open_basedir, no commands, no network: see
  * apps::Run()), it reads one request (JSON) on its input and answers JSON. It only looks: nothing
- * is written here.
+ * is written here. On a Windows panel it runs as the account's own PHP instead: a FastCGI request
+ * (with the account's key: apps_win::Call) to the copy the daemon keeps in the account's .apps
+ * folder, which answers only for that account's folder.
  *
  *   check    is the folder free for an app (missing, empty, or only the panel's welcome page,
  *            error pages and .well-known)? and what is in it
@@ -17,9 +19,39 @@
  *
  * Written by RusTus, 2026-11-09
  */
-if (PHP_SAPI !== 'cli') {
+define('AP_WIN', DIRECTORY_SEPARATOR === '\\');
+if (PHP_SAPI !== 'cli' && !(AP_WIN && PHP_SAPI === 'cgi-fcgi' && basename(__DIR__) === '.apps' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST')) {
     http_response_code(404);
     exit;
+}
+if (PHP_SAPI !== 'cli') {
+    @ini_set('display_errors', '0');
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+}
+
+/**
+ * realpath, with / between the folders (Windows gives a backslash).
+ *
+ * @param string $p
+ * @return string|false
+ */
+function ap_real($p)
+{
+    $r = realpath($p);
+    return $r === false ? false : rtrim(str_replace('\\', '/', $r), '/');
+}
+
+/**
+ * Does $p start with $with (on Windows, whatever the case of its letters)?
+ *
+ * @param string $p
+ * @param string $with
+ * @return bool
+ */
+function ap_starts($p, $with)
+{
+    return AP_WIN ? stripos($p, $with) === 0 : strpos($p, $with) === 0;
 }
 
 /**
@@ -45,20 +77,24 @@ function ap_fail($text)
     ap_out(array('error' => $text));
 }
 
-$req = json_decode((string) stream_get_contents(STDIN, 65536), true);
+$req = json_decode(PHP_SAPI === 'cli' ? (string) stream_get_contents(STDIN, 65536) : (string) file_get_contents('php://input', false, null, 0, 65536), true);
 if (!is_array($req) || !isset($req['op'], $req['home'], $req['dir'])) {
     ap_fail('No request.');
 }
 $home = (string) $req['home'];
+// (as the account's own PHP on Windows: only for the account whose folder holds this copy)
+if (PHP_SAPI !== 'cli' && strtolower($home) !== strtolower((string) ap_real(dirname(__DIR__)))) {
+    ap_fail('Not this account\'s folder.');
+}
 $op = (string) $req['op'];
 $sub = isset($req['sub']) ? trim((string) $req['sub'], '/') : '';
 if ($sub !== '' && (!preg_match('#^[A-Za-z0-9._/-]{1,200}$#', $sub) || preg_match('#(^|/)\.\.?(/|$)#', $sub))) {
     ap_fail('A folder name has letters, digits, dots, dashes and underscores (and / between folders).');
 }
 // the site's own folder: a real folder in the account's public_html
-$siteDir = rtrim((string) $req['dir'], '/');
-$site = realpath($siteDir);
-if ($site === false || !is_dir($site) || is_link($siteDir) || strpos($site . '/', $home . '/public_html/') !== 0) {
+$siteDir = rtrim(str_replace('\\', '/', (string) $req['dir']), '/');
+$site = ap_real($siteDir);
+if ($site === false || !is_dir($site) || is_link($siteDir) || !ap_starts($site . '/', $home . '/public_html/')) {
     ap_fail('The website\'s folder is missing (or is a link).');
 }
 $target = $site . ($sub !== '' ? '/' . $sub : '');

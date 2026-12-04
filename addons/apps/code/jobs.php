@@ -64,6 +64,7 @@ class apps_jobs
             return array('Apps: ' . $jobs . ' could not be made.');
         }
         @chmod($jobs, 0700);
+        $win = apps_win::On();
         // Snipe-IT installed before Apps 105 has its code outside its website, where the website's
         // PHP (limited to the website's folder) can not read it: moved into the website's _app
         $zdbh->exec("UPDATE x_apps SET ap_state_vc = 'move' WHERE ap_app_vc = 'snipeit' AND ap_layout_in = 0 AND ap_state_vc = 'ready' AND ap_deleted_in IS NULL");
@@ -74,12 +75,18 @@ class apps_jobs
             $id = (int) $a['ap_id_pk'];
             $rc = $jobs . '/' . $id . '.rc';
             $out = $jobs . '/' . $id . '.out';
+            if ($win) {
+                // (a Windows panel: the task ran as the account and wrote them in the account's tmp folder)
+                $files = apps_win::JobFiles($a);
+                list($rc, $out) = $files !== null ? $files : array($rc, $out);
+            }
             $max = $a['ap_app_vc'] === 'git' ? self::GIT_SECONDS : self::SECONDS;
-            if (!is_file($rc) && time() - (int) $a['ap_started_in'] <= $max + 900) {
+            $rcText = $win ? apps_win::ReadTaskFile($rc, 64) : (is_file($rc) ? (string) file_get_contents($rc) : false);
+            if ($rcText === false && time() - (int) $a['ap_started_in'] <= $max + 900) {
                 continue;
             }
-            $code = is_file($rc) ? (int) trim((string) file_get_contents($rc)) : 124;
-            $text = is_file($out) ? (string) file_get_contents($out, false, null, max(0, (int) filesize($out) - 65536)) : '';
+            $code = $rcText !== false && preg_match('/^\s*(\d{1,3})\s*$/', $rcText, $rcm) ? (int) $rcm[1] : ($rcText === false ? 124 : 1);
+            $text = $win ? (string) apps_win::ReadTaskFile($out) : (is_file($out) ? (string) file_get_contents($out, false, null, max(0, (int) filesize($out) - 65536)) : '');
             // WP-CLI shows the admin password it made up: it was replaced by the owner's own
             $text = preg_replace('/^(Admin password:).*$/m', '$1 (replaced by the one you chose)', $text);
             // (and a database password, should a tool ever show its command line)
@@ -256,12 +263,17 @@ class apps_jobs
         $uid = (int) $a['ap_acc_fk'];
         $q = $zdbh->prepare("SELECT ac_id_pk FROM x_accounts WHERE ac_id_pk = :u AND ac_enabled_in = 1 AND ac_deleted_ts IS NULL");
         $q->execute(array(':u' => $uid));
-        if (!$q->fetchColumn() || posix_getpwnam(sys_accountphp::UserName($uid)) === false) {
-            return 'The account is switched off, or its Linux user is not made yet.';
+        $win = apps_win::On();
+        if (!$q->fetchColumn() || ($win ? apps_win::AccountPhp(apps_win::Name($uid)) === null : posix_getpwnam(sys_accountphp::UserName($uid)) === false)) {
+            return $win ? 'The account is switched off, or its own PHP is not made yet.' : 'The account is switched off, or its Linux user is not made yet.';
         }
         $sites = apps::Sites($uid);
         if (!isset($sites[(int) $a['ap_vh_fk']])) {
             return 'The website is gone.';
+        }
+        if ($win) {
+            $home = apps_win::Home($uid);
+            return $home === false ? 'The hosting folder is missing.' : array($sites[(int) $a['ap_vh_fk']], $home);
         }
         $home = realpath(apps::Home($uid));
         if ($home === false || !preg_match('#^/[A-Za-z0-9_./-]+$#', $home)) {
@@ -307,6 +319,9 @@ class apps_jobs
         if (empty($c['free'])) {
             return 'The folder is not empty any more: ' . implode(', ', (array) $c['found']) . '.';
         }
+        if (apps_win::On() && !in_array($app, apps_win::APPS, true)) {
+            return $r['name'] . ' is not offered on Windows panels.';
+        }
         $target = $home . '/' . (string) $c['rel'];
         $php = escapeshellarg(self::Php(apps::SitePhp($site)));
         $limit = ' -d open_basedir=' . escapeshellarg($home . '/:' . apps::DIR . '/') . ' -d sys_temp_dir=' . escapeshellarg($home . '/tmp') . ' -d upload_tmp_dir=' . escapeshellarg($home . '/tmp');
@@ -337,6 +352,9 @@ class apps_jobs
             || !filter_var((string) $a['ap_email_vc'], FILTER_VALIDATE_EMAIL) || !preg_match('#^https?://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$#', (string) $a['ap_url_vc'])) {
             return 'The install\'s details are not valid.';
         }
+        if (apps_win::On()) {
+            return self::WinInstall($a, $r, $home, $c, $login, $hash);
+        }
         if ($app === 'snipeit') {
             return self::InstallSnipeIt($a, $r, $home, $target, $php, $limit, $start, $login, $hash);
         }
@@ -344,6 +362,57 @@ class apps_jobs
             return self::InstallOpenCart($a, $r, $home, $target, $php, $limit, $start, $login, $hash);
         }
         return self::InstallWordPress($a, $home, $target, $php, $limit, $start, $login, $hash);
+    }
+
+    /**
+     * An install on a Windows panel: the same steps, done by Apps' worker as the account's own PHP
+     * (apps_win::Launch: the task, passwords too, reaches it in a FastCGI request's body).
+     *
+     * @param array $a
+     * @param array $r Its recipe.
+     * @param string $home
+     * @param array $c The folder's check.
+     * @param array $login Database, user, password.
+     * @param string $hash
+     * @return string '' when started, else why not.
+     */
+    static function WinInstall(array $a, array $r, $home, array $c, array $login, $hash)
+    {
+        $app = (string) $a['ap_app_vc'];
+        $task = array('kind' => $app, 'target' => $home . '/' . (string) $c['rel'], 'welcome' => !empty($c['welcome']), 'url' => (string) $a['ap_url_vc']);
+        if ($app === 'wordpress') {
+            if (!is_file(self::WPCLI)) {
+                return 'WP-CLI is not on this server yet (the daemon downloads it every hour until it is).';
+            }
+            $version = (string) $a['ap_version_vc'];
+            if ($version === '') {
+                $latest = apps::Latest();
+                $version = isset($latest['wordpress']['version']) ? (string) $latest['wordpress']['version'] : '';
+            }
+            $package = self::WordPressPackage($version);
+            if ($package === '') {
+                return 'WordPress ' . $version . ' could not be downloaded from wordpress.org (or its checksum did not match): try again later.';
+            }
+            $task += array('package' => apps_win::Real($package), 'wpcli' => apps_win::Real(self::WPCLI), 'version' => $version, 'db' => array_values($login),
+                'dbhost' => apps::DbHost(), 'title' => (string) $a['ap_title_vc'], 'admin' => (string) $a['ap_admin_vc'], 'email' => (string) $a['ap_email_vc'], 'hash' => $hash);
+            return apps_win::Launch($a, $task, 'wp-admin/');
+        }
+        if ($app !== 'opencart') {
+            return $r['name'] . ' is not offered on Windows panels.';
+        }
+        $package = self::OpenCartPackage((string) $r['version'], (string) $r['sha256']);
+        if ($package === '') {
+            return 'OpenCart ' . $r['version'] . ' could not be downloaded from GitHub (or its checksum did not match): try again later.';
+        }
+        $admin = 'admin' . bin2hex(random_bytes(3));
+        list($host, $port) = apps::DbHostPort();
+        $task += array('package' => apps_win::Real($package), 'version' => (string) $r['version'], 'store' => $home . '/opencart-storage/app' . (int) $a['ap_id_pk'],
+            'admin_dir' => $admin, 'install_code' => self::OpenCartInstallCode(), 'config_code' => self::OpenCartConfigCode(),
+            'settings' => json_encode(array('hash' => $hash, 'title' => (string) $a['ap_title_vc'], 'args' => array(
+                'username' => (string) $a['ap_admin_vc'], 'password' => bin2hex(random_bytes(8)), 'email' => (string) $a['ap_email_vc'],
+                'http_server' => rtrim((string) $a['ap_url_vc'], '/') . '/', 'language' => 'en-gb', 'db_driver' => 'mysqli',
+                'db_hostname' => $host, 'db_username' => $login[1], 'db_password' => $login[2], 'db_database' => $login[0], 'db_port' => $port, 'db_prefix' => 'oc_'))));
+        return apps_win::Launch($a, $task, $admin . '/');
     }
 
     /**
@@ -425,29 +494,8 @@ class apps_jobs
             'username' => (string) $a['ap_admin_vc'], 'password' => bin2hex(random_bytes(8)), 'email' => (string) $a['ap_email_vc'],
             'http_server' => rtrim((string) $a['ap_url_vc'], '/') . '/', 'language' => 'en-gb', 'db_driver' => 'mysqli',
             'db_hostname' => $host, 'db_username' => $login[1], 'db_password' => $login[2], 'db_database' => $login[0], 'db_port' => $port, 'db_prefix' => 'oc_')));
-        // OpenCart's installer reads its settings from the command line: the wrapper gives them from the
-        // input instead, then sets the owner's password (its hash) in the new database
-        $install = '$o = json_decode((string) fgets(STDIN), true); if (!is_array($o) || !isset($o["args"], $o["hash"])) { fwrite(STDERR, "No settings.\n"); exit(1); }'
-            . ' $args = array("cli_install.php", "install"); foreach ($o["args"] as $k => $v) { $args[] = "--" . $k; $args[] = (string) $v; }'
-            . ' $_SERVER["argv"] = $args; $_SERVER["argc"] = count($args);'
-            . ' ob_start(); require "install/cli_install.php"; $out = ob_get_clean(); echo preg_replace("/^Admin link:.*\\R/m", "", $out);'
-            . ' if (strpos($out, "SUCCESS!") === false) { exit(1); }'
-            . ' $c = $o["args"]; $db = new mysqli($c["db_hostname"], $c["db_username"], $c["db_password"], $c["db_database"], (int) $c["db_port"]);'
-            . ' $q = $db->prepare("UPDATE `oc_user` SET `password` = ? WHERE `user_id` = 1"); $q->bind_param("s", $o["hash"]); $q->execute();'
-            . ' if ($q->affected_rows !== 1) { fwrite(STDERR, "The admin password could not be set.\n"); exit(1); }'
-            . ' echo "The admin\'s password is the one you chose.\n";'
-            // the store's name (OpenCart's installer takes none), escaped as OpenCart's own settings form keeps it
-            . ' $t = htmlspecialchars(trim((string) $o["title"]), ENT_COMPAT, "UTF-8"); $q = $db->prepare("UPDATE `oc_setting` SET `value` = ? WHERE `store_id` = 0 AND `key` = \'config_name\'");'
-            . ' $q->bind_param("s", $t); $q->execute(); echo "The store\'s name is set.\n";';
-        // the addresses of storage/ and the renamed admin/ in both config.php files (as OpenCart's own
-        // Security page writes them)
-        $configs = '$store = $argv[1]; $admin = $argv[2]; $url = $argv[3];'
-            . ' foreach (array("config.php" => false, $admin . "/config.php" => true) as $f => $isAdmin) {'
-            . ' $out = ""; foreach (file($f) as $line) {'
-            . ' if (strpos($line, "define(\'DIR_STORAGE\'") === 0) { $line = "define(\'DIR_STORAGE\', \'" . $store . "/\');\n"; }'
-            . ' if ($isAdmin && strpos($line, "define(\'HTTP_SERVER\'") === 0) { $line = "define(\'HTTP_SERVER\', \'" . $url . $admin . "/\');\n"; }'
-            . ' if ($isAdmin && strpos($line, "define(\'DIR_APPLICATION\'") === 0) { $line = "define(\'DIR_APPLICATION\', DIR_OPENCART . \'" . $admin . "/\');\n"; }'
-            . ' $out .= $line; } file_put_contents($f, $out); } echo "Success: config.php written.\n";';
+        $install = self::OpenCartInstallCode();
+        $configs = self::OpenCartConfigCode();
         $p = $php . ' -d memory_limit=256M' . $limit;
         $inner = 'IFS= read -r SETTINGS; ' . $start
             . 'if [ -e ' . escapeshellarg($store) . ' ]; then echo "' . $store . ' is there already."; exit 1; fi; '
@@ -461,6 +509,48 @@ class apps_jobs
             . 'chmod 640 config.php ' . escapeshellarg($admin . '/config.php') . '; '
             . 'echo "== Done: OpenCart ' . $r['version'] . ', its admin at ' . $admin . '/"';
         return self::Launch($a, $home, 'set -e; ' . $inner, $settings . "\n", $admin . '/');
+    }
+
+    /**
+     * PHP (run as the account, in the shop's folder, its settings as JSON on its input) that runs
+     * OpenCart's own installer: OpenCart's installer reads its settings from the command line, this
+     * gives them from the input instead, then sets the owner's password (its hash) in the new
+     * database and the store's name.
+     *
+     * @return string
+     */
+    static function OpenCartInstallCode()
+    {
+        return '$o = json_decode((string) fgets(STDIN), true); if (!is_array($o) || !isset($o["args"], $o["hash"])) { fwrite(STDERR, "No settings.\n"); exit(1); }'
+            . ' $args = array("cli_install.php", "install"); foreach ($o["args"] as $k => $v) { $args[] = "--" . $k; $args[] = (string) $v; }'
+            . ' $_SERVER["argv"] = $args; $_SERVER["argc"] = count($args);'
+            . ' ob_start(); require "install/cli_install.php"; $out = ob_get_clean(); echo preg_replace("/^Admin link:.*\\R/m", "", $out);'
+            . ' if (strpos($out, "SUCCESS!") === false) { exit(1); }'
+            . ' $c = $o["args"]; $db = new mysqli($c["db_hostname"], $c["db_username"], $c["db_password"], $c["db_database"], (int) $c["db_port"]);'
+            . ' $q = $db->prepare("UPDATE `oc_user` SET `password` = ? WHERE `user_id` = 1"); $q->bind_param("s", $o["hash"]); $q->execute();'
+            . ' if ($q->affected_rows !== 1) { fwrite(STDERR, "The admin password could not be set.\n"); exit(1); }'
+            . ' echo "The admin\'s password is the one you chose.\n";'
+            // the store's name (OpenCart's installer takes none), escaped as OpenCart's own settings form keeps it
+            . ' $t = htmlspecialchars(trim((string) $o["title"]), ENT_COMPAT, "UTF-8"); $q = $db->prepare("UPDATE `oc_setting` SET `value` = ? WHERE `store_id` = 0 AND `key` = \'config_name\'");'
+            . ' $q->bind_param("s", $t); $q->execute(); echo "The store\'s name is set.\n";';
+    }
+
+    /**
+     * PHP (run as the account: <storage folder> <admin folder> <address> as its arguments) that puts
+     * the addresses of storage/ and the renamed admin/ in both config.php files (as OpenCart's own
+     * Security page writes them).
+     *
+     * @return string
+     */
+    static function OpenCartConfigCode()
+    {
+        return '$store = $argv[1]; $admin = $argv[2]; $url = $argv[3];'
+            . ' foreach (array("config.php" => false, $admin . "/config.php" => true) as $f => $isAdmin) {'
+            . ' $out = ""; foreach (file($f) as $line) {'
+            . ' if (strpos($line, "define(\'DIR_STORAGE\'") === 0) { $line = "define(\'DIR_STORAGE\', \'" . $store . "/\');\n"; }'
+            . ' if ($isAdmin && strpos($line, "define(\'HTTP_SERVER\'") === 0) { $line = "define(\'HTTP_SERVER\', \'" . $url . $admin . "/\');\n"; }'
+            . ' if ($isAdmin && strpos($line, "define(\'DIR_APPLICATION\'") === 0) { $line = "define(\'DIR_APPLICATION\', DIR_OPENCART . \'" . $admin . "/\');\n"; }'
+            . ' $out .= $line; } file_put_contents($f, $out); } echo "Success: config.php written.\n";';
     }
 
     /**
@@ -592,6 +682,9 @@ class apps_jobs
      */
     static function StartMove(array $a)
     {
+        if (apps_win::On()) {
+            return 'Not on Windows panels.';
+        }
         $w = self::Where($a);
         if (!is_array($w)) {
             return $w;
@@ -689,6 +782,9 @@ class apps_jobs
      */
     static function StartKey(array $a)
     {
+        if (apps_win::On()) {
+            return 'Not on Windows panels.';
+        }
         $w = self::Where($a);
         if (!is_array($w)) {
             return $w;
@@ -811,6 +907,9 @@ class apps_jobs
      */
     static function StartDeploy(array $a, $back)
     {
+        if (apps_win::On()) {
+            return 'Not on Windows panels.';
+        }
         if ($a['ap_app_vc'] !== 'git') {
             return 'Not a Git app.';
         }
@@ -868,6 +967,9 @@ class apps_jobs
             return $w;
         }
         list($site, $home) = $w;
+        if (apps_win::On()) {
+            return self::WinRemove($a, $site, $home);
+        }
         // a Git app's .git and deploy key (in git/ in the account's folder, outside the website)
         $gitData = $a['ap_app_vc'] === 'git' ? 'rm -rf ' . escapeshellarg(self::GitDir($a, $home)) . ' ' . escapeshellarg(self::GitKeyDir($a, $home))
             . '; rmdir ' . escapeshellarg($home . '/git') . ' 2>/dev/null; ' : '';
@@ -900,6 +1002,38 @@ class apps_jobs
             $inner = $extra . 'rm -rf ' . escapeshellarg($target) . ' && echo "The app\'s folder is removed."';
         }
         return self::Launch($a, $home, $inner, '');
+    }
+
+    /**
+     * A removal on a Windows panel: the same, done by Apps' worker as the account's own PHP.
+     *
+     * @param array $a The x_apps row.
+     * @param array $site
+     * @param string $home
+     * @return string '' when started, else why not.
+     */
+    static function WinRemove(array $a, array $site, $home)
+    {
+        $task = array('kind' => 'remove', 'delete' => array());
+        $c = apps::Run((int) $a['ap_acc_fk'], $site, 'check', array('sub' => (string) $a['ap_sub_vc']), true);
+        if (isset($c['error']) || empty($c['exists'])) {
+            // (a folder that became a link, say: nothing in it is touched; the database is gone already)
+            $task['say'] = isset($c['error']) ? 'The files were left alone: ' . $c['error'] : 'The folder was already gone.';
+            return apps_win::Launch($a, $task);
+        }
+        $target = $home . '/' . (string) $c['rel'];
+        if ($a['ap_app_vc'] === 'opencart') {
+            $task['delete'][] = $home . '/opencart-storage/app' . (int) $a['ap_id_pk'];
+        }
+        if ((string) $a['ap_sub_vc'] === '') {
+            $welcome = rtrim((string) ctrl_options::GetSystemOption('static_dir'), '/') . '/pages/welcome.html';
+            $task['empty'] = $target;
+            $task['welcome_html'] = is_file($welcome) ? (string) file_get_contents($welcome) : '';
+        } else {
+            $task['delete'][] = $target;
+            $task['done_say'] = 'The app\'s folder is removed.';
+        }
+        return apps_win::Launch($a, $task);
     }
 
     /**
@@ -1099,12 +1233,20 @@ class apps_jobs
             $zip->close();
         }
         if ($ok && is_dir($work . '/x/upload')) {
-            exec('tar -czf ' . escapeshellarg($file . '.new') . ' --owner=0 --group=0 -C ' . escapeshellarg($work . '/x') . ' upload 2>&1', $o, $rc);
-            $ok = $rc === 0 && is_file($file . '.new');
+            if (apps_win::On()) {
+                $ok = apps_win::Tar($file . '.new', $work . '/x', 'upload');
+            } else {
+                exec('tar -czf ' . escapeshellarg($file . '.new') . ' --owner=0 --group=0 -C ' . escapeshellarg($work . '/x') . ' upload 2>&1', $o, $rc);
+                $ok = $rc === 0 && is_file($file . '.new');
+            }
         } else {
             $ok = false;
         }
-        exec('rm -rf ' . escapeshellarg($work));
+        if (apps_win::On()) {
+            apps_win::RemoveTree($work);
+        } else {
+            exec('rm -rf ' . escapeshellarg($work));
+        }
         if (!$ok) {
             @unlink($file . '.new');
             return '';
