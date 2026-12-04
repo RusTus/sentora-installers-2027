@@ -440,7 +440,8 @@ if ($apOut -notmatch 'verifies against checksums' -or $apOut -notmatch 'password
     throw "Apps: WordPress's install did not do every step: $apOut"
 }
 # (MySQL restarted first: the site's own first login then needs MySQL's public key, which its PHP must be able to read)
-Restart-Service MySQL; Start-Sleep 3
+$myDeps = @((Get-Service MySQL).DependentServices | Where-Object Status -eq 'Running')
+Restart-Service MySQL -Force; $myDeps | Start-Service; Start-Sleep 3
 $apPage = Site $dom '/blog/'
 if ($apPage -notmatch 'Apps test blog') { throw "Apps: the new WordPress is not served at http://$dom/blog/: $($apPage.Substring(0, [Math]::Min(300, $apPage.Length)))" }
 if ((Site $dom '/blog/wp-login.php') -notmatch 'user_login') { throw 'Apps: its login page is not served' }
