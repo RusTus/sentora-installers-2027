@@ -256,6 +256,11 @@ function aw_run(array $cmd, $input = null, array $env = array(), $quiet = false)
     }
     proc_close($p);
     $AW['proc'] = null;
+    if (is_file($AW['home'] . '/tmp/apps-trace')) {
+        // (a trace, asked for by a file of that name in the account's tmp folder: each command, its exit code, its output's size)
+        aw_say('[trace] ' . implode(' ', array_map('basename', array_slice($cmd, 0, 1))) . ' ' . implode(' ', array_slice($cmd, 1))
+            . ' (cwd ' . $AW['cwd'] . ') = ' . $rc . ', ' . (int) @filesize($step) . ' bytes' . ($quiet ? ' (+' . (int) @filesize($drop) . ' dropped)' : ''));
+    }
     aw_keep($step);
     if ($quiet) {
         @unlink($drop);

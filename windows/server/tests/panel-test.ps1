@@ -414,6 +414,7 @@ $c = (Page '/?module=apps&app=wordpress' $null).Content
 if ($c -notmatch "<option value=`"(\d+)`"[^>]*>$([regex]::Escape($dom))</option>") { throw "Apps: $dom is not among the websites of the install form" }
 $apSite = $Matches[1]
 $apPass = 'Apps-test-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+[IO.File]::WriteAllText("$Root\hostdata\zadmin\tmp\apps-trace", '')
 $p = Page '/?module=apps&action=Install' @{ csfr_token = (Token $c); inApp = 'wordpress'; inSite = $apSite; inFolder = 'blog'; inTitle = 'Apps test blog'; inAdmin = 'blogowner'; inEmail = 'owner@example.net'; inPass = $apPass; inPass2 = $apPass }
 $said = ([regex]::Matches($p.Content, '(?s)class="ap-msg[^"]*"[^>]*>(.*?)</div>') | ForEach-Object { ($_.Groups[1].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() }) -join ' / '
 if ($said -notmatch 'is being installed') { throw "Apps: the install was not taken: $said" }
@@ -421,12 +422,15 @@ $apId = PpSql "SELECT ap_id_pk FROM sentora_core.x_apps WHERE ap_sub_vc = 'blog'
 $apState = ''
 for ($i = 0; $i -lt 100; $i++) { Start-Sleep 6; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $apId"; if ($apState -in @('ready', 'failed')) { break }; if ($i % 5 -eq 4) { RunDaemonNow } }
 $apOut = PpSql "SELECT REPLACE(ap_out_tx, '\n', ' / ') FROM sentora_core.x_apps WHERE ap_id_pk = $apId"
+Remove-Item "$Root\hostdata\zadmin\tmp\apps-trace" -Force -ErrorAction SilentlyContinue
 if ($apState -ne 'ready') { throw "Apps: WordPress was not installed (state $apState): $apOut (daemon: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Apps' | Select-Object -Last 4) -join ' / '))" }
 $blog = Join-Path $folder.FullName 'blog'
 if ($apOut -notmatch 'verifies against checksums' -or $apOut -notmatch 'password is the one you chose' -or $apOut -match 'Admin password: \w{6}') {
     # (what is there, to see which step did not say what it did)
     $wpc = "$Root\data\sentora\apps\wp-cli.phar"
     Write-Host "Apps clues: wp-config.php there: $(Test-Path "$blog\wp-config.php"); php-error.log: $((Get-Content "$Root\hostdata\zadmin\tmp\php-error.log" -Tail 8 -ErrorAction SilentlyContinue) -join ' / ')"
+    Write-Host "Apps clues: blog folder: $((Get-ChildItem $blog -ErrorAction SilentlyContinue | Select-Object -First 12 | ForEach-Object Name) -join ', ')"
+    $ErrorActionPreference = 'Continue'
     Write-Host "Apps clues: wp --info: $((& "$Root\bin\php\php.exe" -c "$Root\configs\php\zadmin.ini" -d auto_prepend_file= -d open_basedir= -d display_errors=stderr $wpc --info 2>&1) -join ' / ')"
     Write-Host "Apps clues: wp core version: $((& "$Root\bin\php\php.exe" -c "$Root\configs\php\zadmin.ini" -d auto_prepend_file= -d open_basedir= -d display_errors=stderr $wpc --path=$blog core version 2>&1) -join ' / ')"
     throw "Apps: WordPress's install did not do every step: $apOut"
