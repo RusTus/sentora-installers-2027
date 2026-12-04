@@ -480,6 +480,11 @@ if ($AW['kind'] === 'wordpress') {
         aw_end(1, 'wp-config.php was not written.');
     }
     aw_say('Success: wp-config.php written.');
+    aw_say('== Checking the database');
+    $dbCheck = '$l = json_decode(stream_get_contents(STDIN), true); mysqli_report(MYSQLI_REPORT_OFF); $h = explode(":", (string) $l["host"]);'
+        . ' $m = @mysqli_connect($h[0], (string) $l["user"], (string) $l["pass"], (string) $l["db"], isset($h[1]) ? (int) $h[1] : 3306);'
+        . ' if (!$m) { fwrite(STDERR, "The database could not be reached: " . mysqli_connect_error() . "\n"); exit(1); } echo "The database answers.\n";';
+    aw_script($dbCheck, array(), json_encode(array('host' => $AW['dbhost'], 'user' => $AW['db'][1], 'pass' => $AW['db'][2], 'db' => $AW['db'][0])));
     aw_say('== Installing');
     aw_must(array_merge($wp, array('core', 'install', '--url=' . $AW['url'], '--title=' . $AW['title'], '--admin_user=' . $AW['admin'],
         '--admin_email=' . $AW['email'], '--skip-email')));

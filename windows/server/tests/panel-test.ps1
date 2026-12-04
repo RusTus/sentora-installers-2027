@@ -423,6 +423,10 @@ $apState = ''
 for ($i = 0; $i -lt 100; $i++) { Start-Sleep 6; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $apId"; if ($apState -in @('ready', 'failed')) { break }; if ($i % 5 -eq 4) { RunDaemonNow } }
 $apOut = PpSql "SELECT REPLACE(ap_out_tx, '\n', ' / ') FROM sentora_core.x_apps WHERE ap_id_pk = $apId"
 Remove-Item "$Root\hostdata\zadmin\tmp\apps-trace" -Force -ErrorAction SilentlyContinue
+if ($apState -ne 'ready') {
+    Write-Host "Apps clues: MySQL users: $(PpSql "SELECT GROUP_CONCAT(CONCAT(user, '@', host, ' ', plugin) SEPARATOR ', ') FROM mysql.user WHERE user LIKE 'zadmin\_wp%'"); name resolving off: $(PpSql 'SELECT @@skip_name_resolve')"
+    Write-Host "Apps clues: MySQL log: $((Get-Content "$Root\logs\mysql\mysql_error.log" -Tail 6 -ErrorAction SilentlyContinue) -join ' / ')"
+}
 if ($apState -ne 'ready') { throw "Apps: WordPress was not installed (state $apState): $apOut (daemon: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Apps' | Select-Object -Last 4) -join ' / '))" }
 $blog = Join-Path $folder.FullName 'blog'
 if ($apOut -notmatch 'verifies against checksums' -or $apOut -notmatch 'password is the one you chose' -or $apOut -match 'Admin password: \w{6}') {
