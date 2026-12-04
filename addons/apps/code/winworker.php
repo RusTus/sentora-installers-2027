@@ -310,7 +310,7 @@ function aw_php(array $more = array())
         $cmd[] = php_ini_loaded_file();
     }
     foreach (array('auto_prepend_file' => '', 'auto_append_file' => '', 'open_basedir' => ini_get('open_basedir'), 'memory_limit' => '512M',
-        'sys_temp_dir' => ini_get('sys_temp_dir'), 'upload_tmp_dir' => ini_get('upload_tmp_dir')) + $more as $k => $v) {
+        'display_errors' => 'stderr', 'log_errors' => '0', 'sys_temp_dir' => ini_get('sys_temp_dir'), 'upload_tmp_dir' => ini_get('upload_tmp_dir')) + $more as $k => $v) {
         $cmd[] = '-d';
         $cmd[] = $k . '=' . $v;
     }

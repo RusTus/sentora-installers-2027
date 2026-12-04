@@ -407,26 +407,6 @@ for ($i = 0; $i -lt 40 -and -not (Test-Path "$apDir\worker.php"); $i++) { Start-
 if (-not (Test-Path "$apDir\worker.php")) { throw "Apps: the daemon did not put its worker in $apDir ($((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Apps' | Select-Object -Last 4) -join ' / '))" }
 $apAcl = (icacls.exe $apDir) -join ' '
 if ($apAcl -notmatch 'NT SERVICE\\SentoraPHP-zadmin:\(OI\)\(CI\)\(RX\)' -or $apAcl -match 'SentoraPHP-zadmin:\(OI\)\(CI\)\(M\)|SentoraPHP-zadmin:\(I\)') { throw "Apps: the account may change its worker's folder: $apAcl" }
-# (what a child of the account's PHP writes: to a file it is given, and to a pipe)
-$probe = @'
-<?php
-// two levels, as Apps' worker: this PHP (php-cgi) starts php.exe, which starts php.exe again, its output to a file or a pipe
-$d = str_replace('\\', '/', __DIR__); $php = dirname(PHP_BINARY) . '\\php.exe';
-$inner = '$php = ' . var_export($php, true) . '; $d = ' . var_export($d, true) . ';'
-    . ' foreach (array("file" => array("file", $d . "/probe-a.txt", "w"), "pipe" => array("pipe", "w")) as $k => $how) {'
-    . ' foreach (array(array(), array("create_new_console" => true)) as $n => $more) {'
-    . ' $p = proc_open(array($php, "-r", "echo \"out\"; fwrite(STDERR, \"+err\");"), array(0 => array("pipe", "r"), 1 => $how, 2 => array("redirect", 1)), $pipes, $d, null, array("bypass_shell" => true) + $more);'
-    . ' fclose($pipes[0]); $o = $k === "pipe" ? stream_get_contents($pipes[1]) : ""; while (proc_get_status($p)["running"]) { usleep(100000); } $rc = proc_close($p);'
-    . ' if ($k === "file") { $o = (string) @file_get_contents($d . "/probe-a.txt"); }'
-    . ' echo $k, ($n ? "+console" : ""), "=[", $o, "] "; } }';
-$t = $d . '/probe-out.txt'; @unlink($t);
-$p = proc_open(array($php, '-r', $inner), array(0 => array('pipe', 'r'), 1 => array('file', $t, 'w'), 2 => array('redirect', 1)), $pipes, __DIR__, null, array('bypass_shell' => true, 'create_process_group' => true));
-fclose($pipes[0]); while (proc_get_status($p)['running']) { usleep(100000); } proc_close($p);
-echo 'two levels: ', @file_get_contents($t);
-'@
-[IO.File]::WriteAllText("$($folder.FullName)\probe.php", $probe)
-Write-Host "probe (a child of the account's PHP): $(Site $dom '/probe.php')"
-Remove-Item "$($folder.FullName)\probe.php", "$($folder.FullName)\probe-out.txt", "$($folder.FullName)\probe-a.txt" -Force -ErrorAction SilentlyContinue
 $c = (Page '/?module=apps' $null).Content
 if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'Install WordPress' -or $c -notmatch 'Install OpenCart') { throw 'Apps: its page does not load, or does not offer WordPress and OpenCart' }
 if ($c -match 'Install Snipe-IT|Deploy from Git') { throw 'Apps: Snipe-IT or Git deploy is offered on Windows' }
@@ -442,8 +422,15 @@ $apState = ''
 for ($i = 0; $i -lt 100; $i++) { Start-Sleep 6; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $apId"; if ($apState -in @('ready', 'failed')) { break }; if ($i % 5 -eq 4) { RunDaemonNow } }
 $apOut = PpSql "SELECT REPLACE(ap_out_tx, '\n', ' / ') FROM sentora_core.x_apps WHERE ap_id_pk = $apId"
 if ($apState -ne 'ready') { throw "Apps: WordPress was not installed (state $apState): $apOut (daemon: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Apps' | Select-Object -Last 4) -join ' / '))" }
-if ($apOut -notmatch 'verifies against checksums' -or $apOut -notmatch 'password is the one you chose' -or $apOut -match 'Admin password: \w{6}') { throw "Apps: WordPress's install did not do every step: $apOut" }
 $blog = Join-Path $folder.FullName 'blog'
+if ($apOut -notmatch 'verifies against checksums' -or $apOut -notmatch 'password is the one you chose' -or $apOut -match 'Admin password: \w{6}') {
+    # (what is there, to see which step did not say what it did)
+    $wpc = "$Root\data\sentora\apps\wp-cli.phar"
+    Write-Host "Apps clues: wp-config.php there: $(Test-Path "$blog\wp-config.php"); php-error.log: $((Get-Content "$Root\hostdata\zadmin\tmp\php-error.log" -Tail 8 -ErrorAction SilentlyContinue) -join ' / ')"
+    Write-Host "Apps clues: wp --info: $((& "$Root\bin\php\php.exe" -c "$Root\configs\php\zadmin.ini" -d auto_prepend_file= -d open_basedir= -d display_errors=stderr $wpc --info 2>&1) -join ' / ')"
+    Write-Host "Apps clues: wp core version: $((& "$Root\bin\php\php.exe" -c "$Root\configs\php\zadmin.ini" -d auto_prepend_file= -d open_basedir= -d display_errors=stderr $wpc --path=$blog core version 2>&1) -join ' / ')"
+    throw "Apps: WordPress's install did not do every step: $apOut"
+}
 $apPage = Site $dom '/blog/'
 if ($apPage -notmatch 'Apps test blog') { throw "Apps: the new WordPress is not served at http://$dom/blog/: $($apPage.Substring(0, [Math]::Min(300, $apPage.Length)))" }
 if ((Site $dom '/blog/wp-login.php') -notmatch 'user_login') { throw 'Apps: its login page is not served' }
