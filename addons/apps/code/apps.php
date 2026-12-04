@@ -538,17 +538,19 @@ class apps
             $db = (int) $zdbh->lastInsertId();
             runtime_hook::Execute('OnAfterCreateDatabase');
             runtime_hook::Execute('OnBeforeCreateDatabaseUser');
-            $zdbh->prepare("CREATE USER :n@:a")->execute(array(':n' => $name, ':a' => $access));
-            $made[] = 'user';
-            if (version_compare(sys_versions::ShowMySQLVersion(), '5.7.6', '<')) {
-                $zdbh->prepare("SET PASSWORD FOR :n@:a = PASSWORD(:p)")->execute(array(':n' => $name, ':a' => $access, ':p' => $password));
-            } else {
-                $zdbh->prepare("ALTER USER :n@:a IDENTIFIED " . (sys_oldlogins::NewUsersNeedNative((int) $uid) ? 'WITH mysql_native_password ' : '') . "BY :p")
-                    ->execute(array(':n' => $name, ':a' => $access, ':p' => $password));
+            foreach (self::Hosts($access) as $h) {
+                $zdbh->prepare("CREATE USER :n@:a")->execute(array(':n' => $name, ':a' => $h));
+                $made[] = 'user';
+                if (version_compare(sys_versions::ShowMySQLVersion(), '5.7.6', '<')) {
+                    $zdbh->prepare("SET PASSWORD FOR :n@:a = PASSWORD(:p)")->execute(array(':n' => $name, ':a' => $h, ':p' => $password));
+                } else {
+                    $zdbh->prepare("ALTER USER :n@:a IDENTIFIED " . (sys_oldlogins::NewUsersNeedNative((int) $uid) ? 'WITH mysql_native_password ' : '') . "BY :p")
+                        ->execute(array(':n' => $name, ':a' => $h, ':p' => $password));
+                }
+                $zdbh->prepare("GRANT USAGE ON *.* TO :n@:a")->execute(array(':n' => $name, ':a' => $h));
+                // _ and % are wildcards in a GRANT's database name: escaped, it means only itself
+                $zdbh->prepare("GRANT ALL PRIVILEGES ON `" . str_replace(array('_', '%'), array('\\_', '\\%'), $name) . "`.* TO `" . $name . "`@`" . $h . "`")->execute();
             }
-            $zdbh->prepare("GRANT USAGE ON *.* TO :n@:a")->execute(array(':n' => $name, ':a' => $access));
-            // _ and % are wildcards in a GRANT's database name: escaped, it means only itself
-            $zdbh->prepare("GRANT ALL PRIVILEGES ON `" . str_replace(array('_', '%'), array('\\_', '\\%'), $name) . "`.* TO `" . $name . "`@`" . $access . "`")->execute();
             $zdbh->prepare("FLUSH PRIVILEGES")->execute();
             self::EnsurePassColumn();
             $zdbh->prepare("INSERT INTO x_mysql_users (mu_acc_fk, mu_name_vc, mu_database_fk, mu_pass_vc, mu_access_vc, mu_created_ts) VALUES (:u, :n, :d, :p, :a, :t)")
@@ -561,7 +563,9 @@ class apps
             // half made: taken away again
             try {
                 if (in_array('user', $made, true)) {
-                    $zdbh->prepare("DROP USER IF EXISTS :n@:a")->execute(array(':n' => $name, ':a' => $access));
+                    foreach (self::Hosts($access) as $h) {
+                        $zdbh->prepare("DROP USER IF EXISTS :n@:a")->execute(array(':n' => $name, ':a' => $h));
+                    }
                 }
                 if (in_array('db', $made, true)) {
                     $zdbh->prepare("DROP DATABASE IF EXISTS `" . $name . "`")->execute();
@@ -572,6 +576,19 @@ class apps
             }
             return 'The database could not be made.';
         }
+    }
+
+    /**
+     * The hosts a MySQL user is made for: on a Windows panel a "localhost" user is made for 127.0.0.1
+     * as well (as its installer does for its own users), since there the sites reach MySQL over TCP
+     * at 127.0.0.1, which MySQL does not count as localhost.
+     *
+     * @param string $access
+     * @return string[]
+     */
+    static function Hosts($access)
+    {
+        return strtolower($access) === 'localhost' && apps_win::On() ? array($access, '127.0.0.1') : array($access);
     }
 
     /**
@@ -590,7 +607,9 @@ class apps
         $q->execute(array(':id' => (int) $user, ':u' => (int) $uid));
         if ($r = $q->fetch(PDO::FETCH_ASSOC)) {
             runtime_hook::Execute('OnBeforeDeleteDatabaseUser');
-            $zdbh->prepare("DROP USER IF EXISTS :n@:a")->execute(array(':n' => $r['mu_name_vc'], ':a' => $r['mu_access_vc']));
+            foreach (self::Hosts((string) $r['mu_access_vc']) as $h) {
+                $zdbh->prepare("DROP USER IF EXISTS :n@:a")->execute(array(':n' => $r['mu_name_vc'], ':a' => $h));
+            }
             $zdbh->prepare("UPDATE x_mysql_users SET mu_deleted_ts = :t WHERE mu_id_pk = :id")->execute(array(':t' => time(), ':id' => (int) $user));
             $zdbh->prepare("DELETE FROM x_mysql_dbmap WHERE mm_user_fk = :id")->execute(array(':id' => (int) $user));
             runtime_hook::Execute('OnAfterDeleteDatabaseUser');
