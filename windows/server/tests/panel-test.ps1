@@ -407,6 +407,21 @@ for ($i = 0; $i -lt 40 -and -not (Test-Path "$apDir\worker.php"); $i++) { Start-
 if (-not (Test-Path "$apDir\worker.php")) { throw "Apps: the daemon did not put its worker in $apDir ($((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Apps' | Select-Object -Last 4) -join ' / '))" }
 $apAcl = (icacls.exe $apDir) -join ' '
 if ($apAcl -notmatch 'NT SERVICE\\SentoraPHP-zadmin:\(OI\)\(CI\)\(RX\)' -or $apAcl -match 'SentoraPHP-zadmin:\(OI\)\(CI\)\(M\)|SentoraPHP-zadmin:\(I\)') { throw "Apps: the account may change its worker's folder: $apAcl" }
+# (what a child of the account's PHP writes: to a file it is given, and to a pipe)
+$probe = @'
+<?php
+$t = __DIR__ . '/probe-out.txt'; @unlink($t);
+$php = dirname(PHP_BINARY) . '\\php.exe';
+$p = proc_open(array($php, '-r', 'echo "to-file"; fwrite(STDERR, "+err");'), array(0 => array('pipe', 'r'), 1 => array('file', $t, 'w'), 2 => array('redirect', 1)), $pipes, __DIR__, null, array('bypass_shell' => true));
+fclose($pipes[0]); while (proc_get_status($p)['running']) { usleep(100000); } proc_close($p);
+echo 'file=[', @file_get_contents($t), '] ';
+$p = proc_open(array($php, '-c', php_ini_loaded_file(), '-d', 'auto_prepend_file=', '-r', 'echo "to-pipe";'), array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('redirect', 1)), $pipes, __DIR__, null, array('bypass_shell' => true));
+fclose($pipes[0]); echo 'pipe=[', stream_get_contents($pipes[1]), '] '; proc_close($p);
+echo 'binary=', PHP_BINARY, ' ini=', php_ini_loaded_file();
+'@
+[IO.File]::WriteAllText("$($folder.FullName)\probe.php", $probe)
+Write-Host "probe (a child of the account's PHP): $(Site $dom '/probe.php')"
+Remove-Item "$($folder.FullName)\probe.php", "$($folder.FullName)\probe-out.txt" -Force -ErrorAction SilentlyContinue
 $c = (Page '/?module=apps' $null).Content
 if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'Install WordPress' -or $c -notmatch 'Install OpenCart') { throw 'Apps: its page does not load, or does not offer WordPress and OpenCart' }
 if ($c -match 'Install Snipe-IT|Deploy from Git') { throw 'Apps: Snipe-IT or Git deploy is offered on Windows' }
