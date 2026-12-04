@@ -120,6 +120,11 @@ if (PHP_SAPI !== 'cli') {
             $allow .= ';' . dirname(aw_slash($t[$k])) . '/';
         }
     }
+    // (and MySQL's public key, which PHP reads for a user's first login after MySQL starts; not a secret)
+    $key = aw_slash(ini_get('mysqlnd.sha256_server_public_key'));
+    if (preg_match('#^[A-Za-z]:/[A-Za-z0-9_./ -]+\.pem$#', $key)) {
+        $allow .= ';' . $key;
+    }
     $cmd = array_merge(array($php), $ini !== '' ? array('-c', $ini) : array(), array('-d', 'auto_prepend_file=', '-d', 'auto_append_file=',
         '-d', 'open_basedir="' . $allow . '"', '-d', 'max_execution_time=' . (int) $t['seconds'], '-d', 'memory_limit=512M', '-d', 'output_buffering=0',
         '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-d', 'sys_temp_dir=' . $tmp, '-d', 'upload_tmp_dir=' . $tmp, __FILE__));
@@ -483,7 +488,8 @@ if ($AW['kind'] === 'wordpress') {
     aw_say('== Checking the database');
     $dbCheck = '$l = json_decode(stream_get_contents(STDIN), true); mysqli_report(MYSQLI_REPORT_OFF); $h = explode(":", (string) $l["host"]);'
         . ' $m = @mysqli_connect($h[0], (string) $l["user"], (string) $l["pass"], (string) $l["db"], isset($h[1]) ? (int) $h[1] : 3306);'
-        . ' if (!$m) { fwrite(STDERR, "The database could not be reached: " . mysqli_connect_error() . "\n"); exit(1); } echo "The database answers.\n";';
+        . ' if (!$m) { $k = (string) ini_get("mysqlnd.sha256_server_public_key"); fwrite(STDERR, "The database could not be reached: " . mysqli_connect_error()'
+        . ' . ($k !== "" && !@is_readable($k) ? " (PHP may not read MySQL\'s public key, " . $k . ")" : "") . "\n"); exit(1); } echo "The database answers.\n";';
     aw_script($dbCheck, array(), json_encode(array('host' => $AW['dbhost'], 'user' => $AW['db'][1], 'pass' => $AW['db'][2], 'db' => $AW['db'][0])));
     aw_say('== Installing');
     aw_must(array_merge($wp, array('core', 'install', '--url=' . $AW['url'], '--title=' . $AW['title'], '--admin_user=' . $AW['admin'],

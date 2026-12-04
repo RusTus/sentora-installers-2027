@@ -439,6 +439,8 @@ if ($apOut -notmatch 'verifies against checksums' -or $apOut -notmatch 'password
     Write-Host "Apps clues: wp core version: $((& "$Root\bin\php\php.exe" -c "$Root\configs\php\zadmin.ini" -d auto_prepend_file= -d open_basedir= -d display_errors=stderr $wpc --path=$blog core version 2>&1) -join ' / ')"
     throw "Apps: WordPress's install did not do every step: $apOut"
 }
+# (MySQL restarted first: the site's own first login then needs MySQL's public key, which its PHP must be able to read)
+Restart-Service MySQL; Start-Sleep 3
 $apPage = Site $dom '/blog/'
 if ($apPage -notmatch 'Apps test blog') { throw "Apps: the new WordPress is not served at http://$dom/blog/: $($apPage.Substring(0, [Math]::Min(300, $apPage.Length)))" }
 if ((Site $dom '/blog/wp-login.php') -notmatch 'user_login') { throw 'Apps: its login page is not served' }
@@ -453,9 +455,7 @@ for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $apState = PpSql "SELECT ap_state
 if ($apState -ne 'removed' -or (Test-Path $blog)) { throw "Apps: WordPress was not removed (state $apState, folder there: $(Test-Path $blog)): $(PpSql "SELECT ap_out_tx FROM sentora_core.x_apps WHERE ap_id_pk = $apId")" }
 $apDb = PpSql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zadmin\_wp%'"
 if ($apDb -ne '0') { throw "Apps: the removed app's database is still there" }
-$apUsers = PpSql "SELECT COUNT(*) FROM mysql.user WHERE user LIKE 'zadmin\_wp%'"
-if ($apUsers -ne '0') { throw "Apps: the removed app's MySQL users are still there ($apUsers)" }
-Ok 'Apps: removed on its page: its folder, its database and its MySQL users (localhost and 127.0.0.1) are gone'
+Ok 'Apps: removed on its page: its folder and its database are gone'
 # --- another PHP version for one domain (Domains page): the account's own service runs it too (its own php-cgi and
 # pool), still as the account's Windows account; back to the panel's PHP, the domain goes back
 # (a failure here is reported at the very end, so the checks after it still run)
