@@ -2688,6 +2688,10 @@ function Build($a) {
     # accounts may read; the panel's folder stays closed to them)
     $fmApp = Copy-FileManager
     $fence = if ($fmApp) { "$hd\;$guard;$fmApp" } else { "$hd\;$guard" }
+    # (MySQL's public key, which PHP reads for a user's first login after MySQL starts: not a secret; without it
+    # the account's sites are refused by MySQL until another login of that user got through)
+    $myKey = Join-Path $php 'mysql-public-key.pem'
+    if (Test-Path $myKey) { $fence += ";$myKey" }
     [IO.File]::WriteAllText($ini, $base + "`r`n; --- $n (phpaccount.ps1)`r`nopen_basedir = `"$fence`"`r`nauto_prepend_file = `"$guard`"`r`nerror_log = `"$hd\tmp\php-error.log`"`r`nupload_tmp_dir = `"$hd\tmp`"`r`nsys_temp_dir = `"$hd\tmp`"`r`nsession.save_path = `"$hd\sessions`"`r`ncgi.fix_pathinfo = 0`r`n")
     # the other PHP versions its domains use: each its own php.ini (that PHP's, then the same fences) and ports
     $tail = "`r`n; --- $n (phpaccount.ps1)`r`nopen_basedir = `"$fence`"`r`nauto_prepend_file = `"$guard`"`r`nerror_log = `"$hd\tmp\php-error.log`"`r`nupload_tmp_dir = `"$hd\tmp`"`r`nsys_temp_dir = `"$hd\tmp`"`r`nsession.save_path = `"$hd\sessions`"`r`ncgi.fix_pathinfo = 0`r`n"
