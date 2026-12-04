@@ -113,6 +113,7 @@ if (PHP_SAPI !== 'cli') {
         'TEMP' => str_replace('/', '\\', $tmp), 'TMP' => str_replace('/', '\\', $tmp), 'HOME' => str_replace('/', '\\', $tmp),
         'USERPROFILE' => str_replace('/', '\\', $tmp), 'LANG' => 'C.UTF-8');
     // the background PHP: the account's php.ini without its web guard, in the account's folder and Apps' packages
+    // (in quotes on the command line: PHP cuts a -d value such as C:/a/;C:/b/ at its first ;)
     $allow = $t['home'] . '/';
     foreach (array('package', 'wpcli') as $k) {
         if (isset($t[$k])) {
@@ -120,7 +121,7 @@ if (PHP_SAPI !== 'cli') {
         }
     }
     $cmd = array_merge(array($php), $ini !== '' ? array('-c', $ini) : array(), array('-d', 'auto_prepend_file=', '-d', 'auto_append_file=',
-        '-d', 'open_basedir=' . $allow, '-d', 'max_execution_time=' . (int) $t['seconds'], '-d', 'memory_limit=512M', '-d', 'output_buffering=0',
+        '-d', 'open_basedir="' . $allow . '"', '-d', 'max_execution_time=' . (int) $t['seconds'], '-d', 'memory_limit=512M', '-d', 'output_buffering=0',
         '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-d', 'sys_temp_dir=' . $tmp, '-d', 'upload_tmp_dir=' . $tmp, __FILE__));
     $p = @proc_open($cmd, array(0 => array('pipe', 'r'), 1 => array('file', $base . '.out', 'a'), 2 => array('file', $base . '.out', 'a')),
         $pipes, $t['home'], $env, array('bypass_shell' => true, 'create_process_group' => true));
@@ -317,7 +318,8 @@ function aw_php(array $more = array())
     foreach (array('auto_prepend_file' => '', 'auto_append_file' => '', 'open_basedir' => ini_get('open_basedir'), 'memory_limit' => '512M',
         'display_errors' => 'stderr', 'log_errors' => '0', 'sys_temp_dir' => ini_get('sys_temp_dir'), 'upload_tmp_dir' => ini_get('upload_tmp_dir')) + $more as $k => $v) {
         $cmd[] = '-d';
-        $cmd[] = $k . '=' . $v;
+        // (in quotes: PHP cuts a -d value such as C:/a/;C:/b/ at its first ;)
+        $cmd[] = $k . '=' . (strpos((string) $v, ';') !== false ? '"' . str_replace('"', '', (string) $v) . '"' : (string) $v);
     }
     return $cmd;
 }
@@ -474,6 +476,9 @@ if ($AW['kind'] === 'wordpress') {
     aw_say('== wp-config.php');
     aw_must(array_merge($wp, array('config', 'create', '--dbname=' . $AW['db'][0], '--dbuser=' . $AW['db'][1], '--dbhost=' . $AW['dbhost'],
         '--dbcharset=utf8mb4', '--prompt=dbpass', '--skip-check')), (string) $AW['db'][2] . "\n", array(), true);
+    if (!is_file($target . '/wp-config.php')) {
+        aw_end(1, 'wp-config.php was not written.');
+    }
     aw_say('Success: wp-config.php written.');
     aw_say('== Installing');
     aw_must(array_merge($wp, array('core', 'install', '--url=' . $AW['url'], '--title=' . $AW['title'], '--admin_user=' . $AW['admin'],
