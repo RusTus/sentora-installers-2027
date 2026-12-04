@@ -410,18 +410,23 @@ if ($apAcl -notmatch 'NT SERVICE\\SentoraPHP-zadmin:\(OI\)\(CI\)\(RX\)' -or $apA
 # (what a child of the account's PHP writes: to a file it is given, and to a pipe)
 $probe = @'
 <?php
-$t = __DIR__ . '/probe-out.txt'; @unlink($t);
-$php = dirname(PHP_BINARY) . '\\php.exe';
-$p = proc_open(array($php, '-r', 'echo "to-file"; fwrite(STDERR, "+err");'), array(0 => array('pipe', 'r'), 1 => array('file', $t, 'w'), 2 => array('redirect', 1)), $pipes, __DIR__, null, array('bypass_shell' => true));
+// two levels, as Apps' worker: this PHP (php-cgi) starts php.exe, which starts php.exe again, its output to a file or a pipe
+$d = str_replace('\\', '/', __DIR__); $php = dirname(PHP_BINARY) . '\\php.exe';
+$inner = '$php = ' . var_export($php, true) . '; $d = ' . var_export($d, true) . ';'
+    . ' foreach (array("file" => array("file", $d . "/probe-a.txt", "w"), "pipe" => array("pipe", "w")) as $k => $how) {'
+    . ' foreach (array(array(), array("create_new_console" => true)) as $n => $more) {'
+    . ' $p = proc_open(array($php, "-r", "echo \"out\"; fwrite(STDERR, \"+err\");"), array(0 => array("pipe", "r"), 1 => $how, 2 => array("redirect", 1)), $pipes, $d, null, array("bypass_shell" => true) + $more);'
+    . ' fclose($pipes[0]); $o = $k === "pipe" ? stream_get_contents($pipes[1]) : ""; while (proc_get_status($p)["running"]) { usleep(100000); } $rc = proc_close($p);'
+    . ' if ($k === "file") { $o = (string) @file_get_contents($d . "/probe-a.txt"); }'
+    . ' echo $k, ($n ? "+console" : ""), "=[", $o, "] "; } }';
+$t = $d . '/probe-out.txt'; @unlink($t);
+$p = proc_open(array($php, '-r', $inner), array(0 => array('pipe', 'r'), 1 => array('file', $t, 'w'), 2 => array('redirect', 1)), $pipes, __DIR__, null, array('bypass_shell' => true, 'create_process_group' => true));
 fclose($pipes[0]); while (proc_get_status($p)['running']) { usleep(100000); } proc_close($p);
-echo 'file=[', @file_get_contents($t), '] ';
-$p = proc_open(array($php, '-c', php_ini_loaded_file(), '-d', 'auto_prepend_file=', '-r', 'echo "to-pipe";'), array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('redirect', 1)), $pipes, __DIR__, null, array('bypass_shell' => true));
-fclose($pipes[0]); echo 'pipe=[', stream_get_contents($pipes[1]), '] '; proc_close($p);
-echo 'binary=', PHP_BINARY, ' ini=', php_ini_loaded_file();
+echo 'two levels: ', @file_get_contents($t);
 '@
 [IO.File]::WriteAllText("$($folder.FullName)\probe.php", $probe)
 Write-Host "probe (a child of the account's PHP): $(Site $dom '/probe.php')"
-Remove-Item "$($folder.FullName)\probe.php", "$($folder.FullName)\probe-out.txt" -Force -ErrorAction SilentlyContinue
+Remove-Item "$($folder.FullName)\probe.php", "$($folder.FullName)\probe-out.txt", "$($folder.FullName)\probe-a.txt" -Force -ErrorAction SilentlyContinue
 $c = (Page '/?module=apps' $null).Content
 if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'Install WordPress' -or $c -notmatch 'Install OpenCart') { throw 'Apps: its page does not load, or does not offer WordPress and OpenCart' }
 if ($c -match 'Install Snipe-IT|Deploy from Git') { throw 'Apps: Snipe-IT or Git deploy is offered on Windows' }
