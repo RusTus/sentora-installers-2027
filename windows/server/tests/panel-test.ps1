@@ -411,7 +411,7 @@ $c = (Page '/?module=apps' $null).Content
 if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'Install WordPress' -or $c -notmatch 'Install OpenCart') { throw 'Apps: its page does not load, or does not offer WordPress and OpenCart' }
 if ($c -match 'Install Snipe-IT|Deploy from Git') { throw 'Apps: Snipe-IT or Git deploy is offered on Windows' }
 $c = (Page '/?module=apps&app=wordpress' $null).Content
-if ($c -notmatch "<option value=`"(\d+)`"[^>]*>$([regex]::Escape($dom)) \(PHP") { throw "Apps: $dom is not among the websites of the install form" }
+if ($c -notmatch "<option value=`"(\d+)`"[^>]*>$([regex]::Escape($dom))</option>") { throw "Apps: $dom is not among the websites of the install form" }
 $apSite = $Matches[1]
 $apPass = 'Apps-test-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
 $p = Page '/?module=apps&action=Install' @{ csfr_token = (Token $c); inApp = 'wordpress'; inSite = $apSite; inFolder = 'blog'; inTitle = 'Apps test blog'; inAdmin = 'blogowner'; inEmail = 'owner@example.net'; inPass = $apPass; inPass2 = $apPass }
