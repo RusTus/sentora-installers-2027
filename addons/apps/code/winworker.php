@@ -222,9 +222,13 @@ function aw_env(array $more = array())
 function aw_run(array $cmd, $input = null, array $env = array(), $quiet = false)
 {
     global $AW;
-    // (output not kept goes to a file of its own, deleted after: open_basedir refuses NUL)
-    $drop = $AW['home'] . '/tmp/apps-task-' . (int) $AW['id'] . '.drop';
-    $d = array(0 => array('pipe', 'r'), 1 => $quiet ? array('file', $drop, 'w') : array('file', $AW['out'], 'a'), 2 => array('file', $AW['out'], 'a'));
+    // (its output goes to a file of its own, added to the task's after: a file handle a child gets on Windows
+    // does not keep writing at the end; output not kept goes to another, deleted after: open_basedir refuses NUL)
+    $base = $AW['home'] . '/tmp/apps-task-' . (int) $AW['id'];
+    $drop = $base . '.drop';
+    $step = $base . '.step';
+    @unlink($step);
+    $d = array(0 => array('pipe', 'r'), 1 => $quiet ? array('file', $drop, 'w') : array('file', $step, 'w'), 2 => $quiet ? array('file', $step, 'w') : array('redirect', 1));
     $p = @proc_open($cmd, $d, $pipes, $AW['cwd'], aw_env($env), array('bypass_shell' => true));
     if (!is_resource($p)) {
         aw_say(basename((string) $cmd[0]) . ' could not be started.');
@@ -245,16 +249,34 @@ function aw_run(array $cmd, $input = null, array $env = array(), $quiet = false)
         if (time() > $AW['until']) {
             proc_terminate($p);
             $AW['proc'] = null;
+            aw_keep($step);
             aw_end(124);
         }
         usleep(200000);
     }
     proc_close($p);
     $AW['proc'] = null;
+    aw_keep($step);
     if ($quiet) {
         @unlink($drop);
     }
     return $rc;
+}
+
+/**
+ * Add a command's output file to the task's output (then delete it).
+ *
+ * @param string $f
+ * @return void
+ */
+function aw_keep($f)
+{
+    global $AW;
+    $t = @file_get_contents($f);
+    if (is_string($t) && $t !== '') {
+        @file_put_contents($AW['out'], substr($t, -262144), FILE_APPEND);
+    }
+    @unlink($f);
 }
 
 /**
