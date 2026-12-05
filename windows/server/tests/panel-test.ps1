@@ -1190,7 +1190,7 @@ try {
 if ((Get-Service SentoraStats -ErrorAction SilentlyContinue).Status -ne 'Running') { throw 'the service SentoraStats does not run' }
 $c = (Page '/?module=server_monitor' $null).Content
 if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:') { throw 'the Server Monitor page does not load' }
-if ($c -match 'id="sm-hard"') { throw 'Server Monitor shows the Linux Hardening card on Windows' }
+if ($c -notmatch 'id="sm-hard"' -or $c -notmatch 'Windows Firewall, listening ports') { throw 'Server Monitor does not show the Hardening card with the Windows checks' }
 $j = $null; $said = ''
 for ($i = 0; $i -lt 20 -and -not $j; $i++) {
     try { $raw = (Page '/modules/server_monitor/code/stats.php?info=1' $null).Content; $said = $raw.Substring(0, [Math]::Min(300, $raw.Length)); $j = $raw | ConvertFrom-Json }
@@ -1222,6 +1222,33 @@ Ok "Server Monitor: live figures from SentoraStats (CPU, $([math]::Round($j.mem.
 # Apache's account may read the figures, never write them
 $acl = (icacls C:\zpanel\data\sentora\monitor) -join ' '
 if ($acl -match 'Apache2:\(OI\)\(CI\)\((M|F|W)') { throw "the monitor folder lets Apache write: $acl" }
+} catch { $late += "$_" }
+
+# --- the Hardening card on Windows: "Run the check now" has bin/sentora-hardening-win.php (SYSTEM, started by the daemon)
+# write a report the card reads, with a score and the Windows sections
+try {
+$q = Page '/?module=server_monitor' $null
+$null = Page '/?module=server_monitor&action=HardeningCheck' @{ csfr_token = (Token $q.Content) }
+$hj = $null; $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 5
+for ($i = 0; $i -lt 40; $i++) {
+    try { $hj = (Page '/modules/server_monitor/code/hardening.php' $null).Content | ConvertFrom-Json } catch { $hj = $null }
+    if ($hj -and $hj.report -and [int64]$hj.report.time -ge $t0) { break }
+    if ($i % 10 -eq 9) { RunDaemonNow }
+    Start-Sleep 5
+}
+$hl = Get-Content "$Root\logs\panel\hardening.log" -Raw -ErrorAction SilentlyContinue
+if (-not $hj -or -not $hj.report -or [int64]$hj.report.time -lt $t0) { throw "Hardening (Windows): no new report after Run the check now. Its log: $hl" }
+$r = $hj.report
+$secs = @($r.checks | ForEach-Object { $_.section -replace '\s*\(.*\)\s*$', '' } | Select-Object -Unique)
+$miss = @('Windows Firewall', 'Listening ports', 'Remote access and file sharing', 'Accounts and passwords', 'Updates, antivirus and time', 'TLS and the panel', 'Backups') | Where-Object { $secs -notcontains $_ }
+if (-not $r.windows -or $miss -or @($r.checks).Count -lt 12 -or [int]$r.score -le 0 -or [int]$r.score -gt 100) { throw "Hardening (Windows): the report is not complete (score $($r.score), $(@($r.checks).Count) checks, missing: $($miss -join ', ')). Its log: $hl" }
+if ($hl -match 'Warning:|Fatal error|Notice:|Deprecated:') { throw "Hardening (Windows): PHP complained: $hl" }
+if (Test-Path 'C:\zpanel\data\sentora\tmp\hardening-request') { throw 'Hardening (Windows): the request was not taken' }
+# MySQL, Stalwart's admin and ClamAV must be on loopback only (the installer's own setup)
+$bad = @($r.checks | Where-Object { $_.section -like 'Listening ports*' -and $_.status -eq 'fail' } | ForEach-Object { $_.text })
+if ($bad) { throw "Hardening (Windows): ports open to the network: $($bad -join '; ')" }
+[IO.File]::WriteAllText("$Root\logs\hardening-report.json", ($hj | ConvertTo-Json -Depth 6))
+Ok "Hardening (Windows): Run the check now gave a report: score $($r.score) ($($r.ok) OK, $($r.warn) WARN, $($r.fail) FAIL) in $($secs.Count) sections; the panel's own ports on loopback"
 } catch { $late += "$_" }
 
 # --- System Log Viewer: the Windows logs from the log_dir setting (the panel's, the sites', Apache's), none of Linux's
@@ -1991,7 +2018,7 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
 # the pages changed for Windows, saved for a look with the panel's stylesheets (uploaded with the logs)
 $pages = Join-Path $Root 'logs\pages'
 New-Item -ItemType Directory -Path $pages -Force | Out-Null
-foreach ($pg in @(@('spamav', '/?module=spamav'), @('spamav-admin', '/?module=spamav_admin'), @('php-versions', '/?module=php_versions'), @('mail-admin', '/?module=mail_admin'), @('backup-restore', $(if ($snapM) { "/?module=backup_admin&snap=$($snapM.server)/$($snapM.date)" } else { '/?module=backup_admin' })))) {
+foreach ($pg in @(@('spamav', '/?module=spamav'), @('spamav-admin', '/?module=spamav_admin'), @('php-versions', '/?module=php_versions'), @('mail-admin', '/?module=mail_admin'), @('server-monitor', '/?module=server_monitor'), @('backup-restore', $(if ($snapM) { "/?module=backup_admin&snap=$($snapM.server)/$($snapM.date)" } else { '/?module=backup_admin' })))) {
     try { [IO.File]::WriteAllText((Join-Path $pages "$($pg[0]).html"), (Page $pg[1] $null).Content) } catch { Write-Host "   (could not save the page $($pg[1]): $_)" }
 }
 if ($phpFail) { throw $phpFail }
