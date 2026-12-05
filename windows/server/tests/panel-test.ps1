@@ -1835,21 +1835,22 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
     } finally { $saddr = $keepBox; $spw = $keepPw }
     SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_default_action = 'folder'; sa_allow_from = ''; sa_block_from = '' }
     Ok "SpamAV Admin: senders always allowed (spam scored $sc) and always blocked (a plain message scored $sb, to Junk Mail) through Stalwart's own rules"
-    # the subject tag and "where spam goes" for mailboxes whose owner chose nothing (alice): through the panel's filter on
-    # the mailbox; back to Stalwart's own handling (Junk Mail, subject untouched) when both are at their defaults
+    # the subject tag and "where spam goes" for a panel mailbox whose owner chose nothing (its choices cleared; a mailbox
+    # made outside the panel, as alice, gets no filter): through the panel's filter on the mailbox; back to Stalwart's own
+    # handling (Junk Mail, subject untouched) when both are at their defaults
+    $null = PpSql "DELETE FROM sentora_core.x_spamav_prefs WHERE sp_mailbox_vc = '$saddr'"
     SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_subject_tag = '[SPAM] ***'; sa_default_action = 'inbox' }
-    $keepBox = $saddr; $keepPw = $spw; $saddr = 'alice@example.test'; $spw = 'Alice-Pass-1234'
     try {
         $at = $null
         for ($i = 0; $i -lt 4; $i++) { $at = SpamLands 'spammer@outside.example' $true; if ($at -eq 'INBOX' -and $script:lastSubject -like '`[SPAM`] `*`*`* spamav *') { break }; MailRun; Start-Sleep 10 }
-        if ($at -ne 'INBOX' -or $script:lastSubject -notlike '`[SPAM`] `*`*`* spamav *') { throw "SpamAV Admin: with the subject tag [SPAM] *** and spam to the inbox, spam went to $at with the subject '$($script:lastSubject)' (daemon: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Mail: ' | Select-Object -Last 3) -join ' / '))" }
+        if ($at -ne 'INBOX' -or $script:lastSubject -notlike '`[SPAM`] `*`*`* spamav *') { throw "SpamAV Admin: with the subject tag [SPAM] *** and spam to the inbox, spam went to $at with the subject '$($script:lastSubject)' (daemon: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Mail: ' | Select-Object -Last 3) -join ' / '); prefs rows: $(PpSql "SELECT COUNT(*) FROM sentora_core.x_spamav_prefs WHERE sp_mailbox_vc = '$saddr'"))" }
         $tagged = $script:lastSubject
         $at = SpamLands 'someone@outside.example' $false
         if ($at -ne 'INBOX' -or $script:lastSubject -like '*SPAM*') { throw "SpamAV Admin: a plain message went to $at with the subject '$($script:lastSubject)'" }
         SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_subject_tag = ''; sa_default_action = 'folder' }
         for ($i = 0; $i -lt 4; $i++) { $at = SpamLands 'spammer@outside.example' $true; if ($at -eq 'Junk Mail' -and $script:lastSubject -notlike '*SPAM*') { break }; MailRun; Start-Sleep 10 }
         if ($at -ne 'Junk Mail' -or $script:lastSubject -like '*SPAM*') { throw "SpamAV Admin: back at the defaults, spam went to $at with the subject '$($script:lastSubject)'" }
-    } finally { $saddr = $keepBox; $spw = $keepPw }
+    } finally { }
     Ok "SpamAV Admin: the subject tag and spam to the inbox for mailboxes whose owner chose nothing ('$tagged'; plain mail untouched), and back to Junk Mail"
     if (Get-Service ClamAV -ErrorAction SilentlyContinue) {
         $clam = @{ clam_enabled = '1'; clam_on_fail = 'Defer'; clam_max_file_size = '30'; clam_max_scan_size = '200'; clam_max_recursion = '17'; clam_max_files = '10000'
