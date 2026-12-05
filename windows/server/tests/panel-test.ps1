@@ -461,6 +461,36 @@ if ($apState -ne 'removed' -or (Test-Path $blog)) { throw "Apps: WordPress was n
 $apDb = PpSql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zadmin\_wp%'"
 if ($apDb -ne '0') { throw "Apps: the removed app's database is still there" }
 Ok 'Apps: removed on its page: its folder and its database are gone'
+# OpenCart the same way: its own installer as the account's PHP, then made safe (install/ gone, storage/ out of the website,
+# admin/ renamed); the shop and its admin are served; removed again with its storage folder and database
+$c = (Page '/?module=apps&app=opencart' $null).Content
+if ($c -notmatch "<option value=`"(\d+)`"[^>]*>$([regex]::Escape($dom))</option>") { throw "Apps: $dom is not among the websites of OpenCart's install form" }
+$p = Page '/?module=apps&action=Install' @{ csfr_token = (Token $c); inApp = 'opencart'; inSite = $Matches[1]; inFolder = 'shop'; inTitle = 'Apps test shop'; inAdmin = 'shopowner'; inEmail = 'owner@example.net'; inPass = $apPass; inPass2 = $apPass }
+$said = ([regex]::Matches($p.Content, '(?s)class="ap-msg[^"]*"[^>]*>(.*?)</div>') | ForEach-Object { ($_.Groups[1].Value -replace '<[^>]+>', ' ' -replace '\s+', ' ').Trim() }) -join ' / '
+if ($said -notmatch 'is being installed') { throw "Apps: OpenCart's install was not taken: $said" }
+$ocId = PpSql "SELECT ap_id_pk FROM sentora_core.x_apps WHERE ap_sub_vc = 'shop' AND ap_app_vc = 'opencart' AND ap_deleted_in IS NULL ORDER BY ap_id_pk DESC LIMIT 1"
+$apState = ''
+for ($i = 0; $i -lt 100; $i++) { Start-Sleep 6; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $ocId"; if ($apState -in @('ready', 'failed')) { break }; if ($i % 5 -eq 4) { RunDaemonNow } }
+$apOut = PpSql "SELECT REPLACE(ap_out_tx, '\n', ' / ') FROM sentora_core.x_apps WHERE ap_id_pk = $ocId"
+if ($apState -ne 'ready') { throw "Apps: OpenCart was not installed (state $apState): $apOut (php-error.log: $((Get-Content "$Root\hostdata\zadmin\tmp\php-error.log" -Tail 6 -ErrorAction SilentlyContinue) -join ' / '))" }
+$shop = Join-Path $folder.FullName 'shop'
+$ocLogin = PpSql "SELECT ap_login_vc FROM sentora_core.x_apps WHERE ap_id_pk = $ocId"
+$ocStore = "$Root\hostdata\zadmin\opencart-storage\app$ocId"
+if ($apOut -notmatch 'password is the one you chose' -or $ocLogin -notmatch '^admin[0-9a-f]{6}/$' -or (Test-Path "$shop\install") -or (Test-Path "$shop\admin") -or (Test-Path "$shop\system\storage") -or -not (Test-Path $ocStore)) {
+    throw "Apps: OpenCart was not made safe (admin: $ocLogin; install/ there: $(Test-Path "$shop\install"); admin/ there: $(Test-Path "$shop\admin"); storage moved: $(Test-Path $ocStore)): $apOut"
+}
+$ocPage = Site $dom '/shop/'
+if ($ocPage -notmatch 'Apps test shop') { throw "Apps: the new OpenCart is not served at http://$dom/shop/: $(($ocPage -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(400, ($ocPage -replace '<[^>]+>', ' ' -replace '\s+', ' ').Length)))" }
+if ((Site $dom "/shop/$ocLogin") -notmatch 'input-username|name="username"') { throw "Apps: OpenCart's admin login is not served at /shop/$ocLogin" }
+$owner = (Get-Acl "$shop\config.php").Owner
+if ($owner -notmatch 'SentoraPHP-zadmin') { throw "Apps: OpenCart's config.php was not written by the account's own PHP (its owner: $owner)" }
+Ok "Apps: OpenCart installed at http://$dom/shop/ by the account's own PHP and made safe (admin at $ocLogin, storage outside the website)"
+$c = (Page '/?module=apps' $null).Content
+$p = Page '/?module=apps&action=Remove' @{ csfr_token = (Token $c); inId = $ocId }
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $ocId"; if ($apState -in @('removed', 'failed')) { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+if ($apState -ne 'removed' -or (Test-Path $shop) -or (Test-Path $ocStore)) { throw "Apps: OpenCart was not removed (state $apState, folder there: $(Test-Path $shop), storage there: $(Test-Path $ocStore)): $(PpSql "SELECT ap_out_tx FROM sentora_core.x_apps WHERE ap_id_pk = $ocId")" }
+if ((PpSql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zadmin\_oc%'") -ne '0') { throw "Apps: the removed OpenCart's database is still there" }
+Ok 'Apps: OpenCart removed on its page: its folder, its storage folder and its database are gone'
 # --- Web Hardening (from this branch's add-ons): ModSecurity switched on through its page turns attacks on a website
 # away (403) and lets an ordinary request through; a ban by hand is a block rule in Windows Firewall, gone on Unban;
 # flood protection's every-minute task (SYSTEM) bans an address that sent too many requests in a minute
@@ -791,6 +821,27 @@ Ok 'Webmail: the page opens Roundcube at /webmail'
 $p = Page '/?module=user_logviewer' $null
 if ($p.Content -notmatch [regex]::Escape($dom)) { throw "the Domain Logs page does not list $dom" }
 Ok "Domain Logs: $dom is listed"
+# a moved site's .htaccess with "Options +FollowSymLinks" gets error 500 (a junction could lead into another account's
+# files); Domain Logs explains it to the client, and the line the explanation gives makes the site work again
+$symDir = Join-Path $folder.FullName 'symtest'
+New-Item -ItemType Directory -Path $symDir -Force | Out-Null
+Set-Content "$symDir\index.html" 'symlinks test' -Encoding ASCII
+Set-Content "$symDir\.htaccess" "Options +FollowSymLinks`r`nDirectoryIndex index.html" -Encoding ASCII
+$c = Code $dom '/symtest/'
+if ($c -ne '500') { throw "an .htaccess with Options +FollowSymLinks answered $c, not 500" }
+$p = $null
+for ($i = 0; $i -lt 10; $i++) { $p = Page '/?module=user_logviewer' $null; if ($p.Content -match 'gives error 500') { break }; Start-Sleep 2 }
+if ($p.Content -notmatch 'gives error 500' -or $p.Content -notmatch 'symtest/\.htaccess' -or $p.Content -notmatch 'SymLinksIfOwnerMatch') {
+    $el = Get-ChildItem "$Root\logs\domains\zadmin" -Filter "$dom-error.log" -ErrorAction SilentlyContinue | Select-Object -First 1
+    throw "Domain Logs does not explain the error 500 (error log: $(if ($el) { (Get-Content $el.FullName -Tail 3) -join ' | ' } else { 'none' }))"
+}
+Set-Content "$symDir\.htaccess" "Options +SymLinksIfOwnerMatch`r`nDirectoryIndex index.html" -Encoding ASCII
+$c = Code $dom '/symtest/'
+if ($c -ne '200') { throw "with Options +SymLinksIfOwnerMatch the site answered $c, not 200" }
+$p = Page '/?module=user_logviewer' $null
+if ($p.Content -match 'gives error 500') { throw 'Domain Logs still shows the error 500 explanation after the .htaccess was changed' }
+Remove-Item $symDir -Recurse -Force
+Ok 'Domain Logs: an .htaccess with Options +FollowSymLinks (error 500) is explained, and the line it gives makes the site work'
 $pm = Page '/etc/apps/phpmyadmin/' $null
 if ($pm.Content -notmatch 'pma_username') { throw "phpMyAdmin does not show its login: $(($pm.Content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(300, $pm.Content.Length)))" }
 $ErrorActionPreference = 'Continue'; $setup = (& curl.exe -s -o NUL -w '%{http_code}' 'http://127.0.0.1/etc/apps/phpmyadmin/setup/' 2>&1) -join ''; $ErrorActionPreference = 'Stop'
