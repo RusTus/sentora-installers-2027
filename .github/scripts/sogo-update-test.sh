@@ -72,7 +72,15 @@ else
     panel 'echo sys_sogobundle::Request() ? "requested" : "refused";' | grep -q requested && yes "the Update button's request is taken" || bad "the request was refused"
     php -q /etc/sentora/panel/bin/daemon.php > /var/sentora/logs/daemon-last-run.log 2>&1
     sed -n '/START SOGo updates/,/END SOGo updates/p' /var/sentora/logs/daemon-last-run.log | sed 's/^/     /'
-    grep -q "^SOGo update: done" /var/sentora/logs/daemon-last-run.log && yes "the daemon updated SOGo" || bad "the daemon did not update SOGo"
+    # (a daemon run already busy, which this one waits for, may be the one that does it: the pretend-older
+    # build's mark is gone then, as the update puts the real build's BUILD-INFO in place)
+    if grep -q "^SOGo update: done" /var/sentora/logs/daemon-last-run.log; then
+        yes "the daemon updated SOGo"
+    elif grep -q "^Another daemon run is busy" /var/sentora/logs/daemon-last-run.log && ! grep -q "note=pretend-older" $P/BUILD-INFO; then
+        yes "the daemon updated SOGo (the run that was already busy did it)"
+    else
+        bad "the daemon did not update SOGo"
+    fi
     answers && yes "SOGo answers" || bad "SOGo does not answer"
     st=$(panel '$s = sys_sogobundle::State(); echo $s["state"];')
     [ "$st" = current ] && yes "the next check finds it current" || bad "the state after the update is '$st'"
