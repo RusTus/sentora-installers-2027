@@ -239,24 +239,34 @@ function Get-Verified($pkg) {
     # (sites differ: MySQL's takes a browser-like client name for a bot, Apache Lounge redirects PowerShell's own with a
     #  308 that Windows PowerShell 5.1 does not follow; so each address is tried with both, then again)
     $agents = @('', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) zpanel-stack-installer')
+    # (a site may put another build under the same name: a download with another checksum is thrown away and the
+    #  next address tried, ending with the mirror's copy of the pinned file)
+    $bad = ''
     foreach ($u in $urls) {
-        for ($try = 1; $try -le 2 -and -not $done; $try++) {
+        $got = $false
+        for ($try = 1; $try -le 2 -and -not $got; $try++) {
             foreach ($ua in $agents) {
                 try {
                     if ($ua) { Invoke-WebRequest -Uri $u -OutFile $file -UseBasicParsing -TimeoutSec 600 -UserAgent $ua }
                     else { Invoke-WebRequest -Uri $u -OutFile $file -UseBasicParsing -TimeoutSec 600 }
-                    $done = $true; break
+                    $got = $true; break
                 } catch {
                     $why = "$u : $($_.Exception.Message)"
                 }
             }
-            if (-not $done) { Start-Sleep -Seconds (5 * $try) }
+            if (-not $got) { Start-Sleep -Seconds (5 * $try) }
         }
-        if ($done) { break }
+        if (-not $got) { continue }
+        $sum = (Get-FileHash $file -Algorithm SHA256).Hash
+        if ($sum -eq $pkg.Sha) { $done = $true; break }
+        Remove-Item $file -Force
+        $bad = "the download's checksum is $sum, not $($pkg.Sha) ($u)"
+        Write-Host "   $($pkg.Name): $bad; not used, trying the next address" -ForegroundColor Yellow
     }
-    if (-not $done) { Fail "$($pkg.Name) could not be downloaded ($why)." }
-    $got = (Get-FileHash $file -Algorithm SHA256).Hash
-    if ($got -ne $pkg.Sha) { Remove-Item $file -Force; Fail "$($pkg.Name): the download's checksum is $got, not $($pkg.Sha). It was not used." }
+    if (-not $done) {
+        if ($bad) { Fail "$($pkg.Name): $bad. It was not used." }
+        Fail "$($pkg.Name) could not be downloaded ($why)."
+    }
     Ok "$($pkg.Name): downloaded, checksum matches"
     return $file
 }
