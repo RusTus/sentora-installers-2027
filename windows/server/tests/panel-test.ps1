@@ -22,8 +22,17 @@ $pw = (Get-Content "$Root\configs\panel\zadmin-password.txt" -Raw).Trim()
 $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 function Page($url, $body) {
     try {
-        if ($body) { return Invoke-WebRequest "http://127.0.0.1$url" -WebSession $s -Method Post -Body $body -UseBasicParsing -TimeoutSec 60 }
-        return Invoke-WebRequest "http://127.0.0.1$url" -WebSession $s -UseBasicParsing -TimeoutSec 60
+        # (Apache restarting (the daemon does that after a change) does not take the request at all: asked again, for up to
+        # 30 s; anything that did answer counts as it is)
+        for ($try = 1; ; $try++) {
+            try {
+                if ($body) { return Invoke-WebRequest "http://127.0.0.1$url" -WebSession $s -Method Post -Body $body -UseBasicParsing -TimeoutSec 60 }
+                return Invoke-WebRequest "http://127.0.0.1$url" -WebSession $s -UseBasicParsing -TimeoutSec 60
+            } catch [System.Net.WebException] {
+                if ($_.Exception.Status -ne [System.Net.WebExceptionStatus]::ConnectFailure -or $try -ge 15) { throw }
+                Start-Sleep 2
+            }
+        }
     } catch {
         # (which address, and what it said: a bare "403" says nothing)
         $said = ''; try { $said = (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() } catch { }
@@ -1263,7 +1272,8 @@ if ($lfTask.Principal.UserId -notmatch 'SYSTEM') { throw "Log Forwarder: its tas
 $mark = "lf-test-$n"
 $ok = $false
 for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
-    $null = Code $dom "/?$mark"
+    # (Site, not Code: the panel_fallback part above made Code ask for / only)
+    $null = Site $dom "/?$mark"
     Start-Sleep 5
     $got = Get-Content $lfGot -Raw -ErrorAction SilentlyContinue
     $ok = $got -and $got -match [regex]::Escape($mark) -and $got -match ('\[sentora@32473 account="zadmin" domain="' + [regex]::Escape($dom) + '" log="access"\]')
