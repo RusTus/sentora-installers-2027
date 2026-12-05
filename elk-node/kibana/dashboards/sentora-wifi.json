@@ -492,7 +492,7 @@
       "field": "aruba.snr",
       "format": {
        "decimals": 0,
-       "suffix": " dBm",
+       "suffix": " dB",
        "type": "number"
       },
       "label": "Signal (SNR)",
@@ -512,7 +512,7 @@
      },
      {
       "field": "aruba.device_type",
-      "label": "Kind",
+      "label": "Kind (Aruba's guess: Android shows as Linux)",
       "operation": "last_value",
       "time_field": "@timestamp"
      },

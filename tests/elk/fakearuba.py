@@ -1,6 +1,6 @@
 """A stand-in for an Aruba Mobility Controller's REST API (ArubaOS 8, the Elk node test), on its own self-signed certificate.
 Usage: fakearuba.py PORT CERT KEY      (user sentora-ro, password aruba-test)
-The tables are shaped as ArubaOS 8 gives them: {"_meta": [headings], "<table name>": [{heading: value}]}."""
+The tables are shaped as ArubaOS 8.12 gives them (radio-summary: no Channel column, the channel at the end of Mode): {"_meta": [headings], "<table name>": [{heading: value}]}."""
 import http.server, json, ssl, sys, urllib.parse
 port, cert, key = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 SID = "a1b2c3d4-sid"
@@ -13,11 +13,11 @@ TABLES = {
         {"Name": "AP-Warehouse", "Group": "WH", "AP Type": "535", "IP Address": "0.0.0.0", "Status": "Down", "Flags": None, "Switch IP": "10.10.0.2", "Standby IP": "0.0.0.0"}],
         "_meta": AP},
     "show ap radio-summary": {"APs Radios information": [
-        {"Name": "AP-Office-1", "Group": "HQ", "AP Type": "515", "IP Address": "10.30.0.11", "Band": "5GHz", "Mode": "AP:VHT:36E", "Channel": "36E", "EIRP/MaxEIRP": "18.0/23.0", "NF/U/I": "-95/22/3"},
-        {"Name": "AP-Office-1", "Group": "HQ", "AP Type": "515", "IP Address": "10.30.0.11", "Band": "2.4GHz", "Mode": "AP:HT:1", "Channel": "1", "EIRP/MaxEIRP": "12.0/21.0", "NF/U/I": "-91/48/20"},
-        {"Name": "AP-Lobby", "Group": "HQ", "AP Type": "505", "IP Address": "10.30.0.13", "Band": "2.4GHz", "Mode": "AP:HT:6", "Channel": "6", "EIRP/MaxEIRP": "15.0/21.0", "NF/U/I": "-82/81/62"},
-        {"Name": "AP-Lobby", "Group": "HQ", "AP Type": "505", "IP Address": "10.30.0.13", "Band": "5GHz", "Mode": "AP:VHT:149E", "Channel": "149E", "EIRP/MaxEIRP": "18.0/23.0", "NF/U/I": "-96/12/1"}],
-        "_meta": ["Name", "Group", "AP Type", "IP Address", "Band", "Mode", "Channel", "EIRP/MaxEIRP", "NF/U/I"]},
+        {"Name": "AP-Office-1", "Group": "HQ", "AP Type": "515", "IP Address": "10.30.0.11", "Band": "5GHz", "Mode": "AP:VHT:36E", "EIRP/MaxEIRP": "18.0/23.0", "NF/U/I": "-95/22/3"},
+        {"Name": "AP-Office-1", "Group": "HQ", "AP Type": "515", "IP Address": "10.30.0.11", "Band": "2.4GHz", "Mode": "AP:HT:1", "EIRP/MaxEIRP": "12.0/21.0", "NF/U/I": "-91/48/20"},
+        {"Name": "AP-Lobby", "Group": "HQ", "AP Type": "505", "IP Address": "10.30.0.13", "Band": "2.4GHz", "Mode": "AP:HT:6", "EIRP/MaxEIRP": "15.0/21.0", "NF/U/I": "-82/81/62"},
+        {"Name": "AP-Lobby", "Group": "HQ", "AP Type": "505", "IP Address": "10.30.0.13", "Band": "5GHz", "Mode": "AP:VHT:149E", "EIRP/MaxEIRP": "18.0/23.0", "NF/U/I": "-96/12/1"}],
+        "_meta": ["Name", "Group", "AP Type", "IP Address", "Band", "Mode", "EIRP/MaxEIRP", "NF/U/I"]},
     "show user-table": {"Users": [
         {"IP": "10.20.0.51", "MAC": "a4:83:e7:11:22:33", "Name": "jsmith", "Role": "employee", "Age(d:h:m)": "00:01:12", "Auth": "802.1x", "VPN link": None,
          "AP name": "AP-Office-2", "Roaming": "Wireless", "Essid/Bssid/Phy": "HEMSAW-Corp/24:f2:7f:c0:12:30/a-VHT-80sgi-2ss", "Profile": "Corp-AAA", "Forward mode": "tunnel", "Type": "iPhone", "Host Name": "Johns-iPhone", "User Type": "WIRELESS"},

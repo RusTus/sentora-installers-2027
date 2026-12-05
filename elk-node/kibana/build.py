@@ -1169,6 +1169,7 @@ NOW10 = ' and @timestamp >= "now-10m"'
 SW = 'aruba.device : "switch"'
 INT = {"type": "number", "decimals": 0}
 DB = {"type": "number", "decimals": 0, "suffix": " dBm"}
+SNR = {"type": "number", "decimals": 0, "suffix": " dB"}   # (signal over noise: a difference, so dB, not dBm)
 PCT1 = {"type": "number", "decimals": 0, "suffix": "%"}
 
 
@@ -1203,7 +1204,7 @@ BOARDS["sentora-wifi"] = build_src("sentora-wifi", "Wi-Fi", [
      (8, 6, tile("Access points down", ARU, APS + " and aruba.ap_up : 0" + NOW10, UNIQ("aruba.ap"), LOW(1, 1))),
      (8, 6, tile("Weak signal now", ARU, CLI + " and aruba.snr < 20" + NOW10, UNIQ("client.mac"), LOW(1, 5)))],
     [(48, 15, lastd("Who is on the Wi-Fi now (weakest signal first)", ARU, CLI + NOW10,
-                    [("aruba.snr", "Signal (SNR)", DB), ("user.name", "Person", None), ("host.name", "Name", None), ("aruba.device_type", "Kind", None),
+                    [("aruba.snr", "Signal (SNR)", SNR), ("user.name", "Person", None), ("host.name", "Name", None), ("aruba.device_type", "Kind (Aruba's guess: Android shows as Linux)", None),
                      ("aruba.ap", "Access point", None), ("aruba.ssid", "Network", None), ("aruba.band", "Band", None), ("client.ip", "Address", None),
                      ("aruba.tx_retry_pct", "Resent", PCT1)], ["client.mac"], 100, rank=0, rank_op="min", direction="asc"))],
     [(12, 12, ring("Clients by network (SSID)", ARU, CLI + NOW10, "aruba.ssid", UNIQ("client.mac", "Clients"))),
@@ -1235,13 +1236,13 @@ BOARDS["sentora-wifihealth"] = build_src("sentora-wifihealth", "Wi-Fi health", [
                "rows": [{"operation": "terms", "fields": ["aruba.ap"], "limit": 100, "label": "Access point", "rank_by": {"type": "metric", "metric_index": 0, "direction": "desc"}},
                         {"operation": "terms", "fields": ["aruba.band"], "limit": 3, "label": "Band"}]})],
     [(48, 13, lastd("Phones and laptops with a poor connection now (weak signal or many resends)", ARU, CLI + " and aruba.problem : true" + NOW10,
-                    [("aruba.snr", "Signal (SNR)", DB), ("aruba.tx_retry_pct", "Resent", PCT1), ("aruba.health", "Health", PCT1), ("user.name", "Person", None),
-                     ("aruba.device_type", "Kind", None), ("aruba.ap", "Access point", None), ("aruba.band", "Band", None), ("aruba.tx_rate", "Speed (Mbit/s)", None),
+                    [("aruba.snr", "Signal (SNR)", SNR), ("aruba.tx_retry_pct", "Resent", PCT1), ("aruba.health", "Health", PCT1), ("user.name", "Person", None),
+                     ("aruba.device_type", "Kind (Aruba's guess: Android shows as Linux)", None), ("aruba.ap", "Access point", None), ("aruba.band", "Band", None), ("aruba.tx_rate", "Speed (Mbit/s)", None),
                      ("aruba.assoc_count", "Joins", None)], ["client.mac"], 50, rank=0, rank_op="min", direction="asc"))],
     [(24, 11, overtime("Channel use by band", ARU, RAD, [{"operation": "average", "field": "aruba.util_pct", "label": "Busy", "format": PCT1}], "aruba.band", 3)),
      (24, 11, overtime("Interference by band", ARU, RAD, [{"operation": "average", "field": "aruba.interference_pct", "label": "Interference", "format": PCT1}], "aruba.band", 3))],
     [(24, 11, overtime("Noise floor by band (higher is worse)", ARU, RAD, [{"operation": "max", "field": "aruba.noise_floor", "label": "Noise", "format": DB}], "aruba.band", 3)),
-     (24, 11, overtime("Signal of the clients (average SNR, by band)", ARU, CLI, [{"operation": "average", "field": "aruba.snr", "label": "SNR", "format": DB}], "aruba.band", 3))],
+     (24, 11, overtime("Signal of the clients (average SNR, by band)", ARU, CLI, [{"operation": "average", "field": "aruba.snr", "label": "SNR", "format": SNR}], "aruba.band", 3))],
     [(16, 12, counts("Channel changes: where and why", ARU, 'event.action : "channel-change"', ["aruba.ap", "aruba.reason"])),
      (16, 12, counts("Interference seen", ARU, 'event.action : "interference"', ["aruba.ap", "aruba.band"])),
      (16, 12, counts("Radar (DFS): the 5 GHz radio had to move", ARU, 'event.action : "radar"', ["aruba.ap", "aruba.channel"]))],

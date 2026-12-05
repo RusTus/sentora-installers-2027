@@ -483,6 +483,11 @@ def aruba(st, cfg, say=None):
                 continue
             chs = col(r, "Channel", "Chan", "Ch", "Current Channel") or ""
             ch = ival("".join(c for c in chs if c.isdigit() or c == " ").strip() or None)
+            # (ArubaOS 8.12 has no Channel column: the channel is the end of Mode, as AP:HE:149E or AP:VHT:36+, with E, +
+            # or - for the width; the first number is the primary channel)
+            if not ch:
+                m = re.search(r":(\d{1,3})[A-Za-z+-]*\s*$", col(r, "Mode") or "")
+                ch = int(m.group(1)) if m else None
             band = band_of(col(r, "Band", "Radio Band", "Radio"), ch)
             d = base("radio")
             d["aruba"].update({"ap": name[:64], "mode": (col(r, "Mode") or "")[:16]})
