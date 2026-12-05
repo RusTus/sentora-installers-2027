@@ -107,7 +107,7 @@ class elk_alerts
      */
     static function Run()
     {
-        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+        if (!lf_win::Root()) {
             return '';
         }
         $file = elk::STATE_DIR . '/' . self::STATE;
@@ -231,8 +231,8 @@ class elk_alerts
     static function Fetch()
     {
         $node = elk::Node();
-        $ctx = stream_context_create(array('ssl' => array('local_cert' => elk::DIR . '/panel.crt', 'local_pk' => elk::DIR . '/panel.key',
-            'cafile' => elk::DIR . '/node-ca.crt', 'verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => elk::NODE_NAME, 'allow_self_signed' => false)));
+        $ctx = stream_context_create(array('ssl' => array('local_cert' => elk::Dir() . '/panel.crt', 'local_pk' => elk::Dir() . '/panel.key',
+            'cafile' => elk::Dir() . '/node-ca.crt', 'verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => elk::NODE_NAME, 'allow_self_signed' => false)));
         $host = filter_var($node['addr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? '[' . $node['addr'] . ']' : $node['addr'];
         $c = @stream_socket_client('tls://' . $host . ':' . self::PORT, $no, $str, 10, STREAM_CLIENT_CONNECT, $ctx);
         if ($c === false) {

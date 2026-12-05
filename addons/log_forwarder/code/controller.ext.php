@@ -202,7 +202,8 @@ class module_controller extends ctrl_module
         // (the daemon, as root, notes what this server has: the panel itself may not look, under SELinux)
         $st = log_forwarder::State();
         if (!isset($st['ready'])) {
-            return '<div class="lfw-card lfw-warn">' . self::t('The daemon has not checked this server for rsyslog yet: it does within 5 minutes, and installs what is missing.') . '</div>';
+            return '<div class="lfw-card lfw-warn">' . (lf_win::Win() ? self::t('The daemon has not set up forwarding on this server yet: it does within 5 minutes.')
+                : self::t('The daemon has not checked this server for rsyslog yet: it does within 5 minutes, and installs what is missing.')) . '</div>';
         }
         if (!empty($st['ready']['rsyslog']) && !empty($st['ready']['tls'])) {
             return '';
@@ -398,7 +399,8 @@ class module_controller extends ctrl_module
     static function ElkRunNow()
     {
         $zsudo = (string) ctrl_options::GetSystemOption('zsudo');
-        if ($zsudo === '' || !is_executable($zsudo) || !function_exists('exec')) {
+        $can = method_exists('sys_versions', 'CanRun') ? sys_versions::CanRun($zsudo) : is_executable($zsudo);
+        if ($zsudo === '' || !$can || !function_exists('exec')) {
             return false;
         }
         @touch('/var/lib/sentora/tmp/daemon-again');

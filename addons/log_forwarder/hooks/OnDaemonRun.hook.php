@@ -44,10 +44,10 @@ if (ui_module::CheckModuleEnabled('Log Forwarder')) {
     foreach (elk::RunImports() as $logForwarderLine) {
         echo 'Elk node: ' . $logForwarderLine . fs_filehandler::NewLine();
     }
-} elseif (is_file(log_forwarder::CONF) || is_file(elk::CONF)) {
+} elseif (lf_win::Win() ? is_file(lf_win::SPOOL . '/task.txt') : (is_file(log_forwarder::CONF) || is_file(elk::CONF))) {
     log_forwarder::Remove();
     elk::Remove();
-    echo "Log Forwarder is switched off: rsyslog no longer forwards." . fs_filehandler::NewLine();
+    echo "Log Forwarder is switched off: " . (lf_win::Win() ? 'its task' : 'rsyslog') . " no longer forwards." . fs_filehandler::NewLine();
 } else {
     echo "Log Forwarder module DISABLED." . fs_filehandler::NewLine();
 }

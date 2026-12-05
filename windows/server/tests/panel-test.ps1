@@ -83,8 +83,8 @@ Ok 'Repo Browser: the repository read, zGod installed from it and its page loads
 $tr = "$Root\panel\testrepo"
 New-Item -ItemType Directory -Path $tr -Force | Out-Null
 $srcRepo = Join-Path $PSScriptRoot '..\..\..\sentora-repo'
-foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'quickfig.zpp', 'quickfig.xml', 'apps.zpp', 'apps.xml', 'php_hardening.zpp', 'php_hardening.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
-[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`nquickfig`napps`nphp_hardening`n")
+foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'quickfig.zpp', 'quickfig.xml', 'apps.zpp', 'apps.xml', 'php_hardening.zpp', 'php_hardening.xml', 'log_forwarder.zpp', 'log_forwarder.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
+[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`nquickfig`napps`nphp_hardening`nlog_forwarder`n")
 # (this repository alone while PHP-Adminer and Payment Plans are installed: zppy takes a module from the first list that has it)
 $repoList = "$Root\panel\etc\zppy-cache\repo.list"
 $repoKeep = Get-Content $repoList -Raw
@@ -115,6 +115,10 @@ RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::php_hardening' }
 RunDaemonNow
 $whSt = ''
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $whSt = RbLast '%install%php_hardening%'; if ($whSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::log_forwarder' }
+RunDaemonNow
+$lfSt = ''
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $lfSt = RbLast '%install%log_forwarder%'; if ($lfSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 [IO.File]::WriteAllText($repoList, $repoKeep)
 # (Docker Hosting: its nodes are Linux servers; the panel's side runs on Windows. Installed, its page loads, the daemon
 # runs it, and the app backups' folder is beside the panel's with Apache's account allowed to change it)
@@ -1184,6 +1188,82 @@ $env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim
 & $my --protocol=TCP -h 127.0.0.1 -u root -e "UPDATE sentora_core.x_settings SET so_value_tx='' WHERE so_name_vc='global_vhcustom'; UPDATE sentora_core.x_settings SET so_value_tx='true' WHERE so_name_vc='apache_changed';" | Out-Null
 Remove-Item Env:\MYSQL_PWD
 } catch { $late += "$_" }
+
+# --- Log Forwarder (from this branch's add-ons): no rsyslog on Windows; the task "Sentora Log Forwarder" (SYSTEM) follows
+# the chosen logs and sends them over TLS. A receiver on this server (PHP, with a CA of its own making, the name
+# logs.test) must get the website's new lines as syslog, the queues and the panel's key closed to Apache
+try {
+if ($lfSt -notmatch '^done ') { throw "Log Forwarder was not installed from this branch's add-ons: $lfSt (the page said: $script:rbSaid)" }
+$lfDir = Join-Path $env:TEMP 'lf-receiver'
+New-Item -ItemType Directory -Path $lfDir -Force | Out-Null
+$lfGot = Join-Path $lfDir 'got.txt'
+Remove-Item $lfGot -Force -ErrorAction SilentlyContinue
+@'
+<?php
+// a TLS receiver for the test: a CA and a certificate for logs.test made here, then every line it gets into got.txt
+$d = $argv[1];
+$cnf = $d . '/o.cnf';
+file_put_contents($cnf, "[req]\ndefault_bits = 2048\ndistinguished_name = dn\n[dn]\n[ca]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n[srv]\nbasicConstraints = CA:FALSE\nsubjectAltName = DNS:logs.test\nextendedKeyUsage = serverAuth\n");
+$o = function ($ext) use ($cnf) { return array('config' => $cnf, 'digest_alg' => 'sha256', 'x509_extensions' => $ext); };
+$caKey = openssl_pkey_new(array('config' => $cnf, 'private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'));
+$ca = openssl_csr_sign(openssl_csr_new(array('commonName' => 'Sentora test CA'), $caKey, $o('ca')), null, $caKey, 2, $o('ca'), 1);
+$key = openssl_pkey_new(array('config' => $cnf, 'private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'));
+$crt = openssl_csr_sign(openssl_csr_new(array('commonName' => 'logs.test'), $key, $o('srv')), $ca, $caKey, 2, $o('srv'), 2);
+openssl_x509_export($ca, $caPem); openssl_x509_export($crt, $crtPem); openssl_pkey_export($key, $keyPem, null, array('config' => $cnf));
+file_put_contents($d . '/ca.pem', $caPem); file_put_contents($d . '/srv.pem', $crtPem . $keyPem);
+$s = stream_socket_server('tls://127.0.0.1:16514', $e, $es, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create(array('ssl' => array('local_cert' => $d . '/srv.pem', 'verify_peer' => false))));
+if (!$s) { file_put_contents($d . '/error.txt', $es); exit(1); }
+file_put_contents($d . '/ready.txt', 'yes');
+while (true) { $c = @stream_socket_accept($s, 3600); if (!$c) { continue; } while (!feof($c)) { $b = fread($c, 65536); if ($b === false || $b === '') { if (feof($c)) break; continue; } file_put_contents($d . '/got.txt', $b, FILE_APPEND); } fclose($c); }
+'@ | Set-Content (Join-Path $lfDir 'receiver.php') -Encoding ASCII
+Remove-Item (Join-Path $lfDir 'ready.txt') -Force -ErrorAction SilentlyContinue
+$lfProc = Start-Process "$Root\bin\php\php.exe" -ArgumentList @('-c', "$Root\bin\php\php.ini", (Join-Path $lfDir 'receiver.php'), $lfDir) -WindowStyle Hidden -PassThru
+for ($i = 0; $i -lt 20 -and -not (Test-Path (Join-Path $lfDir 'ready.txt')); $i++) { Start-Sleep 1 }
+if (-not (Test-Path (Join-Path $lfDir 'ready.txt'))) { throw "Log Forwarder: the test's receiver did not start: $(Get-Content (Join-Path $lfDir 'error.txt') -Raw -ErrorAction SilentlyContinue)" }
+# (the name its certificate carries: logs.test is this server)
+Add-Content "$env:windir\System32\drivers\etc\hosts" "`r`n127.0.0.1 logs.test" -Encoding ASCII
+$c = (Page '/?module=log_forwarder' $null).Content
+if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:') { throw 'Log Forwarder: its page does not load' }
+$vh = PpSql "SELECT vh_id_pk FROM sentora_core.x_vhosts WHERE vh_name_vc = '$dom' AND vh_deleted_ts IS NULL"
+if ($c -notmatch "value=`"access:$vh`"" -or $c -notmatch 'value="server:mail"') { throw "Log Forwarder: the page does not offer the website's access log (access:$vh) and Stalwart's log" }
+$enc = { param($v) [uri]::EscapeDataString([string]$v) }
+$body = "csfr_token=$(& $enc (Token $c))&inId=0&inName=Windows%20test&inHost=logs.test&inPort=16514&inFraming=line&inCa=$(& $enc (Get-Content (Join-Path $lfDir 'ca.pem') -Raw))&inLogs%5B%5D=access%3A$vh&inLogs%5B%5D=server%3Apanel-logins"
+$r = Page '/?module=log_forwarder&action=Save' $body
+if ($r.Content -match 'zannounceerror') { throw "Log Forwarder: the destination was not saved: $((([regex]::Match($r.Content, '(?s)zannounceerror[^>]*>(.{0,300}?)</')).Groups[1].Value -replace '<[^>]+>', ' ').Trim())" }
+RunDaemonNow
+$lfTask = $null
+for ($i = 0; $i -lt 30 -and -not $lfTask; $i++) { Start-Sleep 3; $lfTask = Get-ScheduledTask -TaskName 'Sentora Log Forwarder' -ErrorAction SilentlyContinue; if ($i % 10 -eq 9) { RunDaemonNow } }
+$lfLog = { (Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Log Forwarder|destination|Elk node' | Select-Object -Last 8) -join ' / ' }
+if (-not $lfTask) { throw "Log Forwarder: its every-minute task was not set up ($(& $lfLog))" }
+if ($lfTask.Principal.UserId -notmatch 'SYSTEM') { throw "Log Forwarder: its task does not run as SYSTEM: $($lfTask.Principal.UserId)" }
+# new requests to the website: their lines must come in within two minutes or so (the task runs every minute)
+$mark = "lf-test-$n"
+$ok = $false
+for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+    $null = Code $dom "/?$mark"
+    Start-Sleep 5
+    $got = Get-Content $lfGot -Raw -ErrorAction SilentlyContinue
+    $ok = $got -and $got -match [regex]::Escape($mark) -and $got -match ('\[sentora@32473 account="zadmin" domain="' + [regex]::Escape($dom) + '" log="access"\]')
+}
+$shipLog = Get-Content "$Root\data\sentora\logforward\spool\sent.json" -Raw -ErrorAction SilentlyContinue
+if (-not $ok) { throw "Log Forwarder: the receiver did not get the website's lines as syslog. Got: $(if ($got) { $got.Substring(0, [Math]::Min(400, $got.Length)) } else { 'nothing' }); the task: $shipLog; daemon: $(& $lfLog); task result: $((Get-ScheduledTaskInfo -TaskName 'Sentora Log Forwarder').LastTaskResult)" }
+$line = ($got -split "`n" | Where-Object { $_ -match [regex]::Escape($mark) } | Select-Object -First 1)
+if ($line -notmatch '^<\d+>1 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+[+-]\d\d:\d\d \S+ sentora - access ') { throw "Log Forwarder: the line is not RFC 5424 syslog: $line" }
+# what only Administrators and SYSTEM may use: the queues and the panel's key for the Elk node (Apache's account not)
+foreach ($d in @("$Root\data\sentora\logforward\spool", "$Root\data\sentora\elk-keys")) {
+    $acl = (icacls $d) -join ' '
+    if ($acl -match 'Apache2|Users|Everyone|S-1-1-0|S-1-5-32-545' ) { throw "Log Forwarder: $d is open to others: $acl" }
+}
+if (-not (Test-Path "$Root\data\sentora\elk-keys\panel.crt") -or (PpSql "SELECT LENGTH(so_value_tx) FROM sentora_core.x_settings WHERE so_name_vc = 'elk_panel_cert'") -lt 100) { throw "Log Forwarder: the panel's certificate for an Elk node was not made ($(& $lfLog))" }
+$st = Get-Content "$Root\data\sentora\logforward\status.json" -Raw | ConvertFrom-Json
+$stD = @($st.dest.PSObject.Properties | ForEach-Object { $_.Value })
+if (-not $stD -or $stD[0].state -ne 'on') { throw "Log Forwarder: the page's state does not say forwarding: $($st.dest | ConvertTo-Json -Compress)" }
+$c = (Page '/?module=log_forwarder' $null).Content
+if ($c -match 'Fatal error|Uncaught|Warning:|rsyslog') { throw 'Log Forwarder: its page shows an error or names rsyslog on Windows' }
+New-Item -ItemType Directory -Path "$Root\logs\pages" -Force | Out-Null
+[IO.File]::WriteAllText("$Root\logs\pages\log-forwarder.html", $c)
+Ok "Log Forwarder: installed from this branch's add-ons; a destination with its own CA; the task (SYSTEM) sent the website's new lines as RFC 5424 syslog over TLS; queues and the Elk key closed to Apache; the panel's Elk certificate made"
+} catch { $late += "$_" } finally { if ($lfProc) { Stop-Process -Id $lfProc.Id -Force -ErrorAction SilentlyContinue } }
 
 # --- Server Monitor: the live figures come from the service SentoraStats (SYSTEM) through the page's own endpoint
 try {

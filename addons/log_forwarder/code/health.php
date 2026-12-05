@@ -22,7 +22,7 @@ class elk_health
      */
     static function Run()
     {
-        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0 || !elk::Paired() || !in_array('health', elk::Chosen(), true)) {
+        if (!lf_win::Root() || !elk::Paired() || !in_array('health', elk::Chosen(), true)) {
             return '';
         }
         $h = self::Figures();
@@ -57,8 +57,12 @@ class elk_health
             return ($value - (float) $last[$key]) / ($now - (float) $last['t']);
         };
 
+        // (Windows: the same figures from Server Monitor's collector, the service SentoraStats: its CPU line has the
+        // fields of /proc/stat, "load" is the processor queue)
+        $win = lf_win::Win() ? json_decode((string) @file_get_contents('/var/lib/sentora/monitor/winstats.json'), true) : null;
+        $win = is_array($win) && (float) ($win['t'] ?? 0) > time() - 120 ? $win : (lf_win::Win() ? array() : null);
         // CPU: the share of time not idle since the last run (/proc/stat), and the load
-        $stat = (string) @file_get_contents('/proc/stat');
+        $stat = $win !== null ? (isset($win['cpu']['cpu']) ? 'cpu ' . implode(' ', array_map('floatval', (array) $win['cpu']['cpu'])) : '') : (string) @file_get_contents('/proc/stat');
         if (preg_match('/^cpu\s+(.+)$/m', $stat, $m)) {
             $v = array_map('floatval', preg_split('/\s+/', trim($m[1])));
             $idle = $v[3] + ($v[4] ?? 0);
@@ -69,17 +73,22 @@ class elk_health
             $keep['cpu_total'] = $total;
             $keep['cpu_idle'] = $idle;
         }
-        $load = explode(' ', (string) @file_get_contents('/proc/loadavg'));
+        $load = $win !== null ? (isset($win['load']) ? array_map('floatval', (array) $win['load']) : array()) : explode(' ', (string) @file_get_contents('/proc/loadavg'));
         if (count($load) >= 3) {
             $h['load1'] = (float) $load[0];
             $h['load5'] = (float) $load[1];
             $h['load15'] = (float) $load[2];
         }
-        $h['cpus'] = (float) max(1, (int) preg_match_all('/^processor\s*:/m', (string) @file_get_contents('/proc/cpuinfo')));
+        $h['cpus'] = $win !== null ? (float) max(1, count((array) ($win['cpu'] ?? array())) - 1)
+            : (float) max(1, (int) preg_match_all('/^processor\s*:/m', (string) @file_get_contents('/proc/cpuinfo')));
 
         // memory and swap (/proc/meminfo, kB)
         $mi = array();
-        if (preg_match_all('/^(\w+):\s+(\d+)/m', (string) @file_get_contents('/proc/meminfo'), $mm, PREG_SET_ORDER)) {
+        if ($win !== null) {
+            if (!empty($win['mem']['total'])) {
+                $mi = array('MemTotal' => (float) $win['mem']['total'], 'MemAvailable' => (float) ($win['mem']['available'] ?? 0));
+            }
+        } elseif (preg_match_all('/^(\w+):\s+(\d+)/m', (string) @file_get_contents('/proc/meminfo'), $mm, PREG_SET_ORDER)) {
             foreach ($mm as $x) {
                 $mi[$x[1]] = (float) $x[2] * 1024;
             }
@@ -94,7 +103,7 @@ class elk_health
         }
 
         // disk: the system and the websites' folder
-        foreach (array('root' => '/', 'sites' => rtrim((string) ctrl_options::GetSystemOption('hosted_dir'), '/')) as $k => $dir) {
+        foreach (array('root' => $win !== null ? substr(str_replace('\\', '/', (string) PHP_BINARY), 0, 3) : '/', 'sites' => rtrim((string) ctrl_options::GetSystemOption('hosted_dir'), '/')) as $k => $dir) {
             if ($dir === '' || !is_dir($dir)) {
                 continue;
             }
@@ -108,7 +117,11 @@ class elk_health
 
         // network: bytes a second in and out, all interfaces but the loopback (/proc/net/dev)
         $rx = $tx = 0.0;
-        foreach (array_slice(explode("\n", (string) @file_get_contents('/proc/net/dev')), 2) as $line) {
+        foreach ($win !== null ? (array) ($win['net'] ?? array()) : array() as $a) {
+            $rx += (float) ($a[0] ?? 0);
+            $tx += (float) ($a[1] ?? 0);
+        }
+        foreach ($win !== null ? array() : array_slice(explode("\n", (string) @file_get_contents('/proc/net/dev')), 2) as $line) {
             if (preg_match('/^\s*([^:\s]+):\s*(\d+)(?:\s+\d+){7}\s+(\d+)/', $line, $m) && $m[1] !== 'lo') {
                 $rx += (float) $m[2];
                 $tx += (float) $m[3];
@@ -126,6 +139,11 @@ class elk_health
             $c = curl_init('http://127.0.0.1/server-status?auto');
             // (panels from 2027.105 open Apache's status page only with its key, the hidden setting apache_status_secret)
             $stKey = class_exists('ctrl_options') ? (string) ctrl_options::GetSystemOption('apache_status_secret') : '';
+            // (Windows: the key is in a file named by apache_status_key)
+            $stFile = class_exists('ctrl_options') ? (string) ctrl_options::GetSystemOption('apache_status_key') : '';
+            if ($stKey === '' && $stFile !== '' && is_readable($stFile)) {
+                $stKey = trim((string) @file_get_contents($stFile));
+            }
             curl_setopt_array($c, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_PROXY => '',
                 CURLOPT_HTTPHEADER => preg_match('/^[A-Za-z0-9]{16,128}$/', $stKey) ? array('X-Sentora-Status: ' . $stKey) : array()));
             $auto = (string) curl_exec($c);
@@ -169,7 +187,9 @@ class elk_health
                 }
             }
         }
-        $h['mail_queue'] = (float) $q;
+        if ($win === null) {
+            $h['mail_queue'] = (float) $q;
+        }
 
         elk::WriteFile($lastFile, json_encode($keep), 0640, 'root');
         // (every figure a float, so Elasticsearch reads them all as numbers with decimals)
@@ -185,8 +205,8 @@ class elk_health
     static function Send(array $h)
     {
         $node = elk::Node();
-        $ctx = stream_context_create(array('ssl' => array('local_cert' => elk::DIR . '/panel.crt', 'local_pk' => elk::DIR . '/panel.key',
-            'cafile' => elk::DIR . '/node-ca.crt', 'verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => elk::NODE_NAME, 'allow_self_signed' => false)));
+        $ctx = stream_context_create(array('ssl' => array('local_cert' => elk::Dir() . '/panel.crt', 'local_pk' => elk::Dir() . '/panel.key',
+            'cafile' => elk::Dir() . '/node-ca.crt', 'verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => elk::NODE_NAME, 'allow_self_signed' => false)));
         $host = filter_var($node['addr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? '[' . $node['addr'] . ']' : $node['addr'];
         $conn = @stream_socket_client('tls://' . $host . ':' . elk::PORT, $no, $str, 10, STREAM_CLIENT_CONNECT, $ctx);
         if ($conn === false) {

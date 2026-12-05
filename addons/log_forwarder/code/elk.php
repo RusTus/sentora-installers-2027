@@ -22,6 +22,8 @@
  *
  * Written by RusTus, 2026-11-20 (part of Log Forwarder since 203)
  */
+require_once dirname(__FILE__) . '/win.php';
+
 class elk
 {
     const DIR = '/etc/sentora/elk';
@@ -44,6 +46,17 @@ class elk
     const S_GROUPS = 'elk_groups';
     const S_CHECK = 'elk_check';
     const S_IMPORT = 'elk_import';
+
+    /**
+     * The folder of the panel's certificate and key and the node's pinned authority (Windows: a folder only
+     * Administrators and SYSTEM use, lf_win::KEYS).
+     *
+     * @return string
+     */
+    static function Dir()
+    {
+        return class_exists('lf_win') && lf_win::Win() ? lf_win::KEYS : self::DIR;
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Settings
@@ -379,6 +392,9 @@ class elk
      */
     static function Missing()
     {
+        if (lf_win::Win()) {
+            return array();   // (Windows: the module follows the files itself, lf_win)
+        }
         $need = array();
         if (self::RsyslogBin() === '') {
             $need[] = 'rsyslog';
@@ -460,6 +476,9 @@ class elk
      */
     static function WriteFile($file, $data, $mode, $group = 'root')
     {
+        if (lf_win::Win()) {
+            return lf_win::Put($file, $data);
+        }
         $dir = dirname($file);
         $tmp = @tempnam($dir, '.elk.');
         if ($tmp === false || dirname($tmp) !== rtrim($dir, '/')) {
@@ -484,7 +503,22 @@ class elk
     static function Setup()
     {
         $did = array();
-        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+        if (!lf_win::Root()) {
+            return $did;
+        }
+        if (lf_win::Win()) {
+            // (Windows: the folders closed by lf_win; the certificate made with PHP's own OpenSSL)
+            lf_win::Setup();
+            $key = self::Dir() . '/panel.key';
+            $crt = self::Dir() . '/panel.crt';
+            if (!is_file($key) || !is_file($crt) || self::Spki((string) @file_get_contents($crt)) === '') {
+                $why = lf_win::MakeCert($key, $crt);
+                $did[] = $why === '' ? 'made the panel\'s certificate for its Elk node' : 'could not make the panel\'s certificate: ' . $why;
+            }
+            $pem = (string) @file_get_contents($crt);
+            if ($pem !== '' && self::Setting(self::S_CERT) !== $pem) {
+                self::Save(self::S_CERT, $pem);
+            }
             return $did;
         }
         $grp = self::RsyslogGroup();
@@ -500,8 +534,8 @@ class elk
             @chgrp($dir, $m[1]);
             @chmod($dir, $m[0]);
         }
-        $key = self::DIR . '/panel.key';
-        $crt = self::DIR . '/panel.crt';
+        $key = self::Dir() . '/panel.key';
+        $crt = self::Dir() . '/panel.crt';
         if (!is_file($key) || !is_file($crt) || self::Spki((string) @file_get_contents($crt)) === '') {
             $host = preg_replace('/[^A-Za-z0-9.-]/', '', (string) ctrl_options::GetSystemOption('sentora_domain'));
             $cmd = 'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ' . escapeshellarg($key . '.new') . ' -out ' . escapeshellarg($crt . '.new')
@@ -532,7 +566,7 @@ class elk
         if (is_file(self::AA_PROFILE) && is_dir(dirname(self::AA_SNIPPET))) {
             $rules = "# Sentora Elk: the logs it sends to the Elk node, the panel's certificate and the node's authority\n"
                 . "  /var/sentora/logs/ r,\n  /var/sentora/logs/** r,\n  /var/lib/sentora/*.log r,\n  /var/log/dovecot*.log r,\n  /var/log/fail2ban.log r,\n"
-                . "  " . self::DIR . "/ r,\n  " . self::DIR . "/** r,\n";
+                . "  " . self::Dir() . "/ r,\n  " . self::Dir() . "/** r,\n";
             if (@file_get_contents(self::AA_SNIPPET) !== $rules) {
                 if (is_link(self::AA_SNIPPET)) {
                     @unlink(self::AA_SNIPPET);
@@ -557,11 +591,11 @@ class elk
      */
     static function Connect($addr, $pinned)
     {
-        $ssl = array('local_cert' => self::DIR . '/panel.crt', 'local_pk' => self::DIR . '/panel.key', 'capture_peer_cert_chain' => true,
+        $ssl = array('local_cert' => self::Dir() . '/panel.crt', 'local_pk' => self::Dir() . '/panel.key', 'capture_peer_cert_chain' => true,
             'SNI_enabled' => true, 'peer_name' => self::NODE_NAME);
         $caFile = '';
         if ($pinned) {
-            $caFile = self::DIR . '/node-ca.crt';
+            $caFile = self::Dir() . '/node-ca.crt';
             $ssl += array('verify_peer' => true, 'verify_peer_name' => true, 'cafile' => $caFile, 'allow_self_signed' => false);
         } else {
             $ssl += array('verify_peer' => false, 'verify_peer_name' => false);
@@ -610,7 +644,7 @@ class elk
                     break;
                 }
                 self::Save(self::S_NODECA, $ca);
-                self::WriteFile(self::DIR . '/node-ca.crt', $ca, 0644, self::RsyslogGroup());
+                self::WriteFile(self::Dir() . '/node-ca.crt', $ca, 0644, lf_win::Win() ? 'root' : self::RsyslogGroup());
                 self::Save(self::S_PAIRING, 'ok ' . time());
                 return 'Paired with the Elk node at ' . $n['addr'] . ' (key ' . self::NodeKey($want) . ').';
             }
@@ -640,10 +674,14 @@ class elk
         $logs = $logs !== '' ? $logs : '/var/sentora/logs';
         $f = array();
         $add = function ($path, $kind, $acct = '', $dom = '') use (&$f) {
-            if (is_file($path) && !is_link($path)) {
+            // (a path with * stands for the newest files it matches: Windows' daily mail log)
+            if (strpos($path, '*') !== false ? (bool) glob($path) : is_file($path) && !is_link($path)) {
                 $f[$path] = array($kind, $acct, $dom);
             }
         };
+        if (lf_win::Win()) {
+            return self::WinFiles($groups, $logs, $add, $f);
+        }
         if (in_array('websites', $groups, true)) {
             $q = $zdbh->query("SELECT a.ac_user_vc, v.vh_name_vc FROM x_vhosts v JOIN x_accounts a ON a.ac_id_pk = v.vh_acc_fk
                 WHERE v.vh_deleted_ts IS NULL AND a.ac_deleted_ts IS NULL AND v.vh_type_in IN (1, 2) ORDER BY v.vh_name_vc");
@@ -692,6 +730,53 @@ class elk
     }
 
     /**
+     * Windows: the files of the chosen groups (the websites' as on Linux; Windows' own services' logs under the kinds
+     * mail-stalwart, ftp-sftpgo and dns-coredns, which the node keeps as they are until it reads them).
+     *
+     * @param string[] $groups
+     * @param string $logs The panel's log folder.
+     * @param callable $add
+     * @param array $f The files so far.
+     * @return array
+     */
+    static function WinFiles(array $groups, $logs, $add, array &$f)
+    {
+        global $zdbh;
+        if (in_array('websites', $groups, true)) {
+            $q = $zdbh->query("SELECT a.ac_user_vc, v.vh_name_vc FROM x_vhosts v JOIN x_accounts a ON a.ac_id_pk = v.vh_acc_fk
+                WHERE v.vh_deleted_ts IS NULL AND a.ac_deleted_ts IS NULL AND v.vh_type_in IN (1, 2) ORDER BY v.vh_name_vc");
+            foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) {
+                list($user, $name) = array((string) $r[0], strtolower((string) $r[1]));
+                if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/', $user) || !preg_match('/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/', $name)) {
+                    continue;
+                }
+                $add($logs . '/domains/' . $user . '/' . $name . '-access.log', 'web-access', $user, $name);
+                $add($logs . '/domains/' . $user . '/' . $name . '-error.log', 'web-error', $user, $name);
+            }
+        }
+        if (in_array('panel', $groups, true)) {
+            $add($logs . '/apache/panel-access.log', 'panel-access');
+            $add($logs . '/apache/panel-error.log', 'panel-error');
+            $add('/var/lib/sentora/sentora-auth.log', 'panel-login');
+            $daemon = str_replace('\\', '/', (string) ctrl_options::GetSystemOption('logfile'));
+            $add($daemon !== '' ? $daemon : $logs . '/panel/sentora.log', 'daemon');
+            $add($logs . '/zgod.log', 'zgod');
+        }
+        if (in_array('mail', $groups, true)) {
+            $mail = rtrim(str_replace('\\', '/', (string) ctrl_options::GetSystemOption('mail_log_dir')), '/');
+            $add(($mail !== '' ? $mail : $logs . '/stalwart') . '/stalwart.log*', 'mail-stalwart');
+            $add($logs . '/roundcube/errors.log', 'webmail');
+        }
+        if (in_array('ftp', $groups, true) || in_array('logins', $groups, true)) {
+            $add($logs . '/sftpgo/sftpgo.log', 'ftp-sftpgo');
+        }
+        if (in_array('dns', $groups, true)) {
+            $add($logs . '/coredns/coredns.log', 'dns-coredns');
+        }
+        return $f;
+    }
+
+    /**
      * What the Elk node gets, for Log Forwarder's rsyslog settings (null: nothing, not paired or rsyslog missing).
      *
      * @return array{addr: string, files: array<string, array{0: string, 1: string, 2: string}>, streams: string[]}|null
@@ -703,7 +788,8 @@ class elk
             return null;
         }
         $n = self::Node();
-        $streams = array_values(array_intersect($groups, array('mail', 'logins')));
+        // (the mail and login lines rsyslog takes from the journal: Linux only)
+        $streams = lf_win::Win() ? array() : array_values(array_intersect($groups, array('mail', 'logins')));
         $files = self::Files($groups);
         return ($files || $streams) ? array('addr' => $n['addr'], 'files' => $files, 'streams' => $streams) : null;
     }
@@ -731,7 +817,7 @@ class elk
             . "ruleset(name=\"sentora_elk_out\") {\n    set \$.ekhost = " . $q($host) . ";\n"
             . "    action(type=\"omfwd\" name=\"sentora_elk\" target=" . $q($plan['addr']) . " port=\"" . self::PORT . "\" protocol=\"tcp\" template=\"SentoraElk\" TCP_Framing=\"traditional\"\n"
             . "        StreamDriver=\"gtls\" StreamDriverMode=\"1\" StreamDriverAuthMode=\"x509/name\" StreamDriverPermittedPeers=\"" . self::NODE_NAME . "\"\n"
-            . "        streamDriver.CAFile=\"" . self::DIR . "/node-ca.crt\" streamDriver.CertFile=\"" . self::DIR . "/panel.crt\" streamDriver.KeyFile=\"" . self::DIR . "/panel.key\"\n"
+            . "        streamDriver.CAFile=\"" . self::Dir() . "/node-ca.crt\" streamDriver.CertFile=\"" . self::Dir() . "/panel.crt\" streamDriver.KeyFile=\"" . self::Dir() . "/panel.key\"\n"
             . "        queue.type=\"LinkedList\" queue.filename=\"sentora_elk\" queue.maxDiskSpace=\"" . self::QUEUE . "\" queue.saveOnShutdown=\"on\"\n"
             . "        action.resumeRetryCount=\"-1\" action.resumeInterval=\"30\")\n}\n\n";
         $rules = array();
@@ -819,7 +905,7 @@ class elk
     static function Prepare()
     {
         $say = array();
-        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+        if (!lf_win::Root()) {
             return $say;
         }
         foreach (self::Setup() as $l) {
@@ -832,8 +918,8 @@ class elk
         $n = self::Node();
         if ($n['addr'] !== '' && !self::Paired()) {
             $say[] = self::Pair();
-        } elseif (self::Paired() && @file_get_contents(self::DIR . '/node-ca.crt') !== $n['ca']) {
-            self::WriteFile(self::DIR . '/node-ca.crt', $n['ca'], 0644, self::RsyslogGroup());
+        } elseif (self::Paired() && @file_get_contents(self::Dir() . '/node-ca.crt') !== $n['ca']) {
+            self::WriteFile(self::Dir() . '/node-ca.crt', $n['ca'], 0644, lf_win::Win() ? 'root' : self::RsyslogGroup());
         }
         $timing = self::Timing();
         if ($timing !== '') {
@@ -857,14 +943,15 @@ class elk
      */
     static function After($rsyslogSaid = '')
     {
-        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+        if (!lf_win::Root()) {
             return array();
         }
+        $win = lf_win::Win();
         $old = self::State();
         $plan = self::Plan();
         $files = $plan ? $plan['files'] : array();
         $st = array('time' => time(), 'install_tried' => (int) ($old['install_tried'] ?? 0));
-        $st['acl'] = self::Grant(array_keys($files), isset($old['acl']) && is_array($old['acl']) ? $old['acl'] : array());
+        $st['acl'] = $win ? array() : self::Grant(array_keys($files), isset($old['acl']) && is_array($old['acl']) ? $old['acl'] : array());
         $st['files'] = count($files);
         $st['kinds'] = array_values(array_unique(array_map(function ($x) { return $x[0]; }, $files)));
         $st['missing'] = self::Missing();
@@ -874,8 +961,11 @@ class elk
             $st['error'] = $old['error'];
         }
         $qb = 0;
-        foreach ((array) glob('/var/spool/rsyslog/sentora_elk*') as $qf) {
+        foreach ($win ? array() : (array) glob('/var/spool/rsyslog/sentora_elk*') as $qf) {
             $qb += (int) @filesize($qf);
+        }
+        if ($win) {
+            $qb = lf_win::Queued('elk');
         }
         $st['queued'] = $qb;
         if (self::Paired()) {
@@ -959,8 +1049,8 @@ class elk
             return array($prevHash, $prevTime);
         }
         $node = self::Node();
-        $ctx = stream_context_create(array('ssl' => array('local_cert' => self::DIR . '/panel.crt', 'local_pk' => self::DIR . '/panel.key',
-            'cafile' => self::DIR . '/node-ca.crt', 'verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => self::NODE_NAME, 'allow_self_signed' => false)));
+        $ctx = stream_context_create(array('ssl' => array('local_cert' => self::Dir() . '/panel.crt', 'local_pk' => self::Dir() . '/panel.key',
+            'cafile' => self::Dir() . '/node-ca.crt', 'verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => self::NODE_NAME, 'allow_self_signed' => false)));
         $host = filter_var($node['addr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? '[' . $node['addr'] . ']' : $node['addr'];
         $c = @stream_socket_client('tls://' . $host . ':' . self::PORT, $no, $str, 10, STREAM_CLIENT_CONNECT, $ctx);
         if ($c === false) {
@@ -1075,8 +1165,8 @@ class elk
         });
         $conn = null;
         if (!$dry) {
-            $ctx = stream_context_create(array('ssl' => array('local_cert' => self::DIR . '/panel.crt', 'local_pk' => self::DIR . '/panel.key',
-                'cafile' => self::DIR . '/node-ca.crt', 'verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => self::NODE_NAME, 'allow_self_signed' => false)));
+            $ctx = stream_context_create(array('ssl' => array('local_cert' => self::Dir() . '/panel.crt', 'local_pk' => self::Dir() . '/panel.key',
+                'cafile' => self::Dir() . '/node-ca.crt', 'verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => self::NODE_NAME, 'allow_self_signed' => false)));
             $host = filter_var($node['addr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false ? '[' . $node['addr'] . ']' : $node['addr'];
             $conn = @stream_socket_client('tls://' . $host . ':' . self::PORT, $no, $str, 15, STREAM_CLIENT_CONNECT, $ctx);
             if ($conn === false) {
@@ -1196,6 +1286,9 @@ class elk
         if (self::Setting('apache_timing_log') === 'true') {
             self::Save('apache_timing_log', '');
             $GLOBALS['zdbh']->exec("UPDATE x_settings SET so_value_tx = 'true' WHERE so_name_vc = 'apache_changed'");
+        }
+        if (lf_win::Win()) {
+            return;   // (Windows: Log Forwarder's lf_win::Remove takes the task and the queues away)
         }
         $st = self::State();
         $user = self::RsyslogUser();

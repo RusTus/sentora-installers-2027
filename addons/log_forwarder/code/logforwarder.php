@@ -31,6 +31,8 @@
  *
  * Written by RusTus, 2026-11-09; every supported system 2026-11-12
  */
+require_once dirname(__FILE__) . '/win.php';
+
 class log_forwarder
 {
     const CONF = '/etc/rsyslog.d/60-sentora-logforward.conf';
@@ -88,6 +90,16 @@ class log_forwarder
     }
 
     /**
+     * The folder of the destinations' own CA certificates (Windows: a folder only Administrators and SYSTEM use).
+     *
+     * @return string
+     */
+    static function CaDir()
+    {
+        return lf_win::Win() ? lf_win::CA_DIR : self::CA_DIR;
+    }
+
+    /**
      * rsyslog's program ('' when it is not installed).
      *
      * @return string
@@ -124,6 +136,10 @@ class log_forwarder
      */
     static function SystemCa()
     {
+        if (lf_win::Win()) {
+            // (Windows: the CA bundle PHP itself uses, openssl.cafile; '' lets PHP take it)
+            return '';
+        }
         $loc = function_exists('openssl_get_cert_locations') ? openssl_get_cert_locations() : array();
         $cands = array(isset($loc['default_cert_file']) ? (string) $loc['default_cert_file'] : '',
             '/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem');
@@ -159,6 +175,9 @@ class log_forwarder
      */
     static function Missing()
     {
+        if (lf_win::Win()) {
+            return array();   // (Windows: the module follows the files itself, lf_win)
+        }
         $need = array();
         if (self::RsyslogBin() === '') {
             $need[] = 'rsyslog';
@@ -352,14 +371,15 @@ class log_forwarder
         if (self::IsAdmin($uid)) {
             $panel = (string) ctrl_options::GetSystemOption('sentora_domain');
             $logs = rtrim((string) ctrl_options::GetSystemOption('log_dir'), '/') . '/';
-            foreach (array(
+            $server = lf_win::Win() ? self::WinServerLogs($logs) : array(
                 'mail' => array('Mail (Postfix, Dovecot)', self::FirstLog(array('/var/log/mail.log', '/var/log/maillog'))),
                 'auth' => array('Server logins (SSH, sudo)', self::FirstLog(array('/var/log/auth.log', '/var/log/secure'))),
                 'fail2ban' => array('fail2ban (blocked addresses)', '/var/log/fail2ban.log'),
                 'panel-logins' => array('Panel logins', '/var/lib/sentora/sentora-auth.log'),
                 'panel-access' => array('Panel requests', $logs . 'sentora-access.log'),
                 'panel-error' => array('Panel errors', $logs . 'sentora-error.log'),
-            ) as $k => $s) {
+            );
+            foreach ($server as $k => $s) {
                 if ($s[1] === '') {
                     continue;   // (this system keeps that log in the journal only)
                 }
@@ -367,6 +387,27 @@ class log_forwarder
             }
         }
         return $out;
+    }
+
+    /**
+     * Windows: the server's logs an administrator may forward (Stalwart's mail log starts a new file every day: a path
+     * with * follows the newest ones).
+     *
+     * @param string $logs The panel's log folder, with its slash.
+     * @return array<string, array{0: string, 1: string}>
+     */
+    static function WinServerLogs($logs)
+    {
+        $mail = rtrim(str_replace('\\', '/', (string) ctrl_options::GetSystemOption('mail_log_dir')), '/');
+        $mail = $mail !== '' ? $mail : $logs . 'stalwart';
+        return array(
+            'mail' => array('Mail (Stalwart)', $mail . '/stalwart.log*'),
+            'panel-logins' => array('Panel logins', '/var/lib/sentora/sentora-auth.log'),
+            'panel-access' => array('Panel requests', $logs . 'apache/panel-access.log'),
+            'panel-error' => array('Panel errors', $logs . 'apache/panel-error.log'),
+            'ftp' => array('FTP (SFTPGo)', $logs . 'sftpgo/sftpgo.log'),
+            'dns' => array('DNS (CoreDNS)', $logs . 'coredns/coredns.log'),
+        );
     }
 
     /**
@@ -518,7 +559,7 @@ class log_forwarder
         if (!$ips) {
             return 'The server\'s name does not resolve to an address.';
         }
-        $own = preg_split('/\s+/', trim((string) @shell_exec('hostname -I 2>/dev/null')));
+        $own = lf_win::Win() ? (array) @gethostbynamel((string) gethostname()) : preg_split('/\s+/', trim((string) @shell_exec('hostname -I 2>/dev/null')));
         $own[] = (string) ctrl_options::GetSystemOption('server_ip');
         foreach ($ips as $ip) {
             if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false || in_array($ip, $own, true)) {
@@ -600,7 +641,11 @@ class log_forwarder
     static function Setup()
     {
         $did = array();
-        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+        if (!lf_win::Root()) {
+            return $did;
+        }
+        if (lf_win::Win()) {
+            lf_win::Setup();
             return $did;
         }
         foreach (array(self::CA_DIR => array(0755, 'root'), self::STATE_DIR => array(0750, 'sentora')) as $dir => $m) {
@@ -647,9 +692,10 @@ class log_forwarder
     {
         global $zdbh;
         $say = array();
-        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+        if (!lf_win::Root()) {
             return array('Skipped (needs root).');
         }
+        $win = lf_win::Win();
         foreach (self::Setup() as $l) {
             $say[] = $l;
         }
@@ -716,9 +762,9 @@ class log_forwarder
                 }
                 $caFile = self::SystemCa();
                 if ($d['ca'] !== '' && ($pem = self::CheckCa($d['ca'])) !== false) {
-                    $caFile = self::CA_DIR . '/dest-' . $id . '.pem';
+                    $caFile = self::CaDir() . '/dest-' . $id . '.pem';
                     if (@file_get_contents($caFile) !== $pem) {
-                        self::WriteFile($caFile, $pem, 0644, self::CA_DIR);
+                        self::WriteFile($caFile, $pem, 0644, self::CaDir());
                     }
                 }
                 $active[$id] = array('d' => $d, 'target' => $target, 'ca' => $caFile, 'admin' => $admin);
@@ -741,7 +787,7 @@ class log_forwarder
             }
         }
         // CA files of destinations that are gone or have none
-        foreach ((array) glob(self::CA_DIR . '/dest-*.pem') as $f) {
+        foreach ((array) glob(self::CaDir() . '/dest-*.pem') as $f) {
             if (preg_match('/dest-(\d+)\.pem$/', $f, $m) && (!isset($active[(int) $m[1]]) || $active[(int) $m[1]]['ca'] !== $f)) {
                 @unlink($f);
             }
@@ -749,9 +795,16 @@ class log_forwarder
         // rsyslog's settings
         // (the Elk node's part too, administrators: code/elk.php; each file followed once)
         $elk = class_exists('elk') ? elk::Plan() : null;
-        $conf = self::Config($files, $active, $elk);
-        $current = @file_get_contents(self::CONF);
         self::$installed = '';
+        if ($win) {
+            // (Windows: no rsyslog; the plan for the every-minute task that follows the files, lf_win)
+            $t = lf_win::Task(lf_win::Plan($files, $active, $elk));
+            if ($t !== '') {
+                $say[] = $t;
+            }
+        }
+        $conf = $win ? '' : self::Config($files, $active, $elk);
+        $current = $win ? false : @file_get_contents(self::CONF);
         if ($conf === '' && $current !== false) {
             @unlink(self::CONF);
             self::Restart();
@@ -768,18 +821,22 @@ class log_forwarder
             }
         }
         // read access for rsyslog: exactly the forwarded files
-        $status['acl'] = self::Grant(array_keys($files), $status['acl']);
-        $status['acl_user'] = self::RsyslogUser();
+        $status['acl'] = $win ? array() : self::Grant(array_keys($files), $status['acl']);
+        $status['acl_user'] = $win ? 'SYSTEM' : self::RsyslogUser();
         // for the panel (which may not look at rsyslog itself under SELinux): what this server has
-        $status['ready'] = array('rsyslog' => self::RsyslogBin() !== '', 'tls' => self::TlsModule() !== '', 'missing' => self::Missing());
+        $status['ready'] = $win ? array('rsyslog' => true, 'tls' => true, 'missing' => array())
+            : array('rsyslog' => self::RsyslogBin() !== '', 'tls' => self::TlsModule() !== '', 'missing' => self::Missing());
         $status['install_tried'] = isset($old['install_tried']) ? (int) $old['install_tried'] : 0;
         // counting: what was written to the forwarded files since the last run
         $status = self::Count($files, $active, $status, $month);
         // the state of each active destination: the queue on disk, a check of the connection
         foreach ($active as $id => $x) {
             $q = 0;
-            foreach ((array) glob('/var/spool/rsyslog/sentora_lf_' . $id . '.*') as $qf) {
+            foreach ($win ? array() : (array) glob('/var/spool/rsyslog/sentora_lf_' . $id . '.*') as $qf) {
                 $q += (int) @filesize($qf);
+            }
+            if ($win) {
+                $q = lf_win::Queued($id);
             }
             $prev = isset($old['dest'][$id]) ? $old['dest'][$id] : array();
             $probe = isset($prev['probe']) && time() - (int) $prev['probe'] < 600 ? $prev : null;
@@ -1083,6 +1140,10 @@ class log_forwarder
      */
     static function WriteFile($file, $data, $mode, $dir, $group = 'root')
     {
+        if (lf_win::Win()) {
+            // (Windows: no owners or modes; the folder's rights decide, lf_win::Lock)
+            return lf_win::Put($file, $data);
+        }
         $tmp = @tempnam($dir, '.lf.');
         if ($tmp === false || dirname($tmp) !== rtrim($dir, '/')) {
             if ($tmp !== false) {
@@ -1104,6 +1165,10 @@ class log_forwarder
      */
     static function Remove()
     {
+        if (lf_win::Win()) {
+            lf_win::Remove();
+            return;
+        }
         $st = self::State();
         $user = isset($st['acl_user']) && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/', (string) $st['acl_user']) ? (string) $st['acl_user'] : 'syslog';
         foreach ((array) (isset($st['acl']) ? $st['acl'] : array()) as $p) {
