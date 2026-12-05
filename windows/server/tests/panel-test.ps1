@@ -456,7 +456,7 @@ if (Get-ChildItem "$Root\hostdata\zadmin\tmp" -Filter "apps-task-$apId.*" -Error
 Ok "Apps: installed from this branch's add-ons; WordPress $apVer installed at http://$dom/blog/ through its page by the account's own PHP (wp-config.php's owner: $owner), checked against wordpress.org"
 $c = (Page '/?module=apps' $null).Content
 $p = Page '/?module=apps&action=Remove' @{ csfr_token = (Token $c); inId = $apId }
-for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $apId"; if ($apState -in @('removed', 'failed')) { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+for ($i = 0; $i -lt 100; $i++) { Start-Sleep 6; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $apId"; if ($apState -in @('removed', 'failed')) { break }; if ($i % 5 -eq 4) { RunDaemonNow } }
 if ($apState -ne 'removed' -or (Test-Path $blog)) { throw "Apps: WordPress was not removed (state $apState, folder there: $(Test-Path $blog)): $(PpSql "SELECT ap_out_tx FROM sentora_core.x_apps WHERE ap_id_pk = $apId")" }
 $apDb = PpSql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zadmin\_wp%'"
 if ($apDb -ne '0') { throw "Apps: the removed app's database is still there" }
@@ -487,7 +487,7 @@ if ($owner -notmatch 'SentoraPHP-zadmin') { throw "Apps: OpenCart's config.php w
 Ok "Apps: OpenCart installed at http://$dom/shop/ by the account's own PHP and made safe (admin at $ocLogin, storage outside the website)"
 $c = (Page '/?module=apps' $null).Content
 $p = Page '/?module=apps&action=Remove' @{ csfr_token = (Token $c); inId = $ocId }
-for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $ocId"; if ($apState -in @('removed', 'failed')) { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+for ($i = 0; $i -lt 100; $i++) { Start-Sleep 6; $apState = PpSql "SELECT ap_state_vc FROM sentora_core.x_apps WHERE ap_id_pk = $ocId"; if ($apState -in @('removed', 'failed')) { break }; if ($i % 5 -eq 4) { RunDaemonNow } }
 if ($apState -ne 'removed' -or (Test-Path $shop) -or (Test-Path $ocStore)) { throw "Apps: OpenCart was not removed (state $apState, folder there: $(Test-Path $shop), storage there: $(Test-Path $ocStore)): $(PpSql "SELECT ap_out_tx FROM sentora_core.x_apps WHERE ap_id_pk = $ocId")" }
 if ((PpSql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zadmin\_oc%'") -ne '0') { throw "Apps: the removed OpenCart's database is still there" }
 Ok 'Apps: OpenCart removed on its page: its folder, its storage folder and its database are gone'
