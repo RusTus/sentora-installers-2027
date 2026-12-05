@@ -1709,6 +1709,7 @@ for t in range(20):
         t2,d=m.search(None,'SUBJECT','"$subj"')
         for i in d[0].split():
             t3,x=m.fetch(i,'(BODY.PEEK[HEADER.FIELDS (X-SPAM-SCORE)])'); print('SCORE',x[0][1].decode(errors='replace').strip())
+            t3,x=m.fetch(i,'(BODY.PEEK[HEADER.FIELDS (SUBJECT)])'); print('SUBJ',' '.join(x[0][1].decode(errors='replace').split()))
             print('FOLDER',box.strip('"')); raise SystemExit
     m.logout()
 print('FOLDER none')
@@ -1718,6 +1719,7 @@ print('FOLDER none')
         $r = (& python $f 2>&1) -join "`n"
         $ErrorActionPreference = 'Stop'
         $script:lastScore = if ($r -match 'score=(-?[\d.]+)') { [double]$Matches[1] } else { $null }
+        $script:lastSubject = if ($r -match 'SUBJ Subject: ?([^\r\n]*)') { $Matches[1].Trim() } else { '' }
         if ($r -match 'SCORE (.*)') { Write-Host "   ($from, $(if ($gtube) { 'spam' } else { 'plain' })) $($Matches[1].Trim())" }
         if ($r -match 'FOLDER (.+)') { return $Matches[1].Trim() }
         throw "SpamAV: the test message did not get through: $r"
@@ -1808,19 +1810,20 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
     if ($sa -eq '') { $bad += 'no SpamAV part on the page' }
     if ($sa -cmatch 'SpamAssassin') { $bad += "it names SpamAssassin ($((($sa -split 'SpamAssassin')[0] -replace '(?s)^.*(.{160})$', '$1') -replace '\s+', ' '))" }
     if ($sa -notmatch 'data-tab="files"') { $bad += 'no file scanning tab' }
-    if ($c -match 'name="in_sa_subject_tag"|name="in_clam_scan_outgoing"') { $bad += 'it shows Linux-only settings' }
+    if ($c -match 'name="in_clam_scan_outgoing"') { $bad += 'it shows Linux-only settings' }
+    if ($c -notmatch 'name="in_sa_subject_tag"' -or $c -notmatch 'name="in_sa_default_action"') { $bad += 'no subject tag or where spam goes' }
     if ($bad) { throw "SpamAV Admin: the page is not the Windows one: $($bad -join ', ')" }
     Ok 'SpamAV Admin: the page shows ClamAV''s and Stalwart''s settings, no SpamAssassin or file scanning'
-    $spam = @{ sa_enabled = '1'; sa_required_score = '6'; sa_reject_score = '20' }
+    $spam = @{ sa_enabled = '1'; sa_required_score = '6'; sa_reject_score = '20'; sa_default_action = 'folder' }
     SaSave 'spamassassin' $spam
     $ok = $false
     for ($i = 0; $i -lt 30 -and -not $ok; $i++) { Start-Sleep 3; $r = Stal 'x:SpamSettings/get' '{"accountId":"ACCT","ids":["singleton"],"properties":["enable","scoreSpam","scoreReject"]}'; $ok = ($r -match '"scoreSpam":6(\.0)?[,}]') -and ($r -match '"scoreReject":20(\.0)?[,}]') }
     if (-not $ok) { throw "SpamAV: Stalwart's spam filter did not get the scores: $r" }
     Ok 'SpamAV Admin: the spam score (6) and the refuse score (20) are Stalwart''s, read back'
-    SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0' }
+    SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_default_action = 'folder' }
     # the senders always allowed and always blocked: Stalwart's own rules take 100 off or add 100 (to alice, who has no
     # filter of her own)
-    SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_allow_from = "vip@outside.example`n*@friends.example"; sa_block_from = 'pest.example' }
+    SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_default_action = 'folder'; sa_allow_from = "vip@outside.example`n*@friends.example"; sa_block_from = 'pest.example' }
     $keepBox = $saddr; $keepPw = $spw; $saddr = 'alice@example.test'; $spw = 'Alice-Pass-1234'
     try {
         $sc = $null
@@ -1830,8 +1833,24 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
         for ($i = 0; $i -lt 4; $i++) { $at = SpamLands 'someone@pest.example' $false; $sb = $script:lastScore; if ($sb -ne $null -and $sb -ge 50) { break }; MailRun; Start-Sleep 5 }
         if ($sb -eq $null -or $sb -lt 50 -or $at -ne 'Junk Mail') { throw "SpamAV Admin: a plain message from an always-blocked domain scored $sb and went to $at" }
     } finally { $saddr = $keepBox; $spw = $keepPw }
-    SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_allow_from = ''; sa_block_from = '' }
+    SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_default_action = 'folder'; sa_allow_from = ''; sa_block_from = '' }
     Ok "SpamAV Admin: senders always allowed (spam scored $sc) and always blocked (a plain message scored $sb, to Junk Mail) through Stalwart's own rules"
+    # the subject tag and "where spam goes" for mailboxes whose owner chose nothing (alice): through the panel's filter on
+    # the mailbox; back to Stalwart's own handling (Junk Mail, subject untouched) when both are at their defaults
+    SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_subject_tag = '[SPAM] ***'; sa_default_action = 'inbox' }
+    $keepBox = $saddr; $keepPw = $spw; $saddr = 'alice@example.test'; $spw = 'Alice-Pass-1234'
+    try {
+        $at = $null
+        for ($i = 0; $i -lt 4; $i++) { $at = SpamLands 'spammer@outside.example' $true; if ($at -eq 'INBOX' -and $script:lastSubject -like '`[SPAM`] `*`*`* spamav *') { break }; MailRun; Start-Sleep 10 }
+        if ($at -ne 'INBOX' -or $script:lastSubject -notlike '`[SPAM`] `*`*`* spamav *') { throw "SpamAV Admin: with the subject tag [SPAM] *** and spam to the inbox, spam went to $at with the subject '$($script:lastSubject)' (daemon: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Mail: ' | Select-Object -Last 3) -join ' / '))" }
+        $tagged = $script:lastSubject
+        $at = SpamLands 'someone@outside.example' $false
+        if ($at -ne 'INBOX' -or $script:lastSubject -like '*SPAM*') { throw "SpamAV Admin: a plain message went to $at with the subject '$($script:lastSubject)'" }
+        SaSave 'spamassassin' @{ sa_enabled = '1'; sa_required_score = '5'; sa_reject_score = '0'; sa_subject_tag = ''; sa_default_action = 'folder' }
+        for ($i = 0; $i -lt 4; $i++) { $at = SpamLands 'spammer@outside.example' $true; if ($at -eq 'Junk Mail' -and $script:lastSubject -notlike '*SPAM*') { break }; MailRun; Start-Sleep 10 }
+        if ($at -ne 'Junk Mail' -or $script:lastSubject -like '*SPAM*') { throw "SpamAV Admin: back at the defaults, spam went to $at with the subject '$($script:lastSubject)'" }
+    } finally { $saddr = $keepBox; $spw = $keepPw }
+    Ok "SpamAV Admin: the subject tag and spam to the inbox for mailboxes whose owner chose nothing ('$tagged'; plain mail untouched), and back to Junk Mail"
     if (Get-Service ClamAV -ErrorAction SilentlyContinue) {
         $clam = @{ clam_enabled = '1'; clam_on_fail = 'Defer'; clam_max_file_size = '30'; clam_max_scan_size = '200'; clam_max_recursion = '17'; clam_max_files = '10000'
                    clam_scan_archive = '1'; clam_scan_pdf = '1'; clam_scan_ole2 = '1'; clam_block_macros = '1'; clam_scan_html = '1'; clam_phishing_sigs = '1'
