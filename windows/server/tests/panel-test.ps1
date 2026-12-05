@@ -770,6 +770,61 @@ if (-not $ok) { throw "after deleting its certificate, $dom is not back on plain
 if ((CertSubject $dom) -match "CN=$([regex]::Escape($dom))(,|$)") { throw "after deleting its certificate, $dom still shows it" }
 Ok "a certificate deleted on the Sencrypt page: its files go, $dom is back on plain HTTP"
 
+# --- the panel's own certificate: one made on the Sencrypt page for the panel's name becomes the server's (configs\ssl:
+# panel, webmail, IMAP and SMTP) at the daemon run, the installer's is kept beside it; deleted, the installer's comes back
+function CertOn($h, $port) {
+    $c = New-Object Net.Sockets.TcpClient('127.0.0.1', $port)
+    try {
+        $ssl = New-Object Net.Security.SslStream($c.GetStream(), $false, ([Net.Security.RemoteCertificateValidationCallback] { $true }))
+        $ssl.AuthenticateAsClient($h)
+        return (New-Object Security.Cryptography.X509Certificates.X509Certificate2($ssl.RemoteCertificate)).Thumbprint
+    } finally { $c.Close() }
+}
+function Thumb($file) { (New-Object Security.Cryptography.X509Certificates.X509Certificate2($file)).Thumbprint }
+function DaemonNow { $p = Page '/?module=sentoraconfig' $null; $null = Page '/?module=sentoraconfig&action=RunDaemon' @{ csfr_token = (Token $p.Content) } }
+$srv = "$Root\configs\ssl\server.crt"
+$instThumb = Thumb $srv
+$mailUp = $false
+try { $t = New-Object Net.Sockets.TcpClient('127.0.0.1', 993); $t.Close(); $mailUp = $true } catch { }
+$p = Page '/?module=sencrypt' $null
+$p = Page '/?module=sencrypt&ShowPanel=third-party&action=Makenew' @{ csfr_token = (Token $p.Content); inDomain = $pnlHost; inName = 'Test State'; inAddress = 'admin@example.test'; inCity = 'Test City'; inCountry = 'US'; inCompany = 'Test Company' }
+$pcrt = "$Root\data\sentora\certs\zadmin\ssl\sencrypt\third_party\$pnlHost\cert.pem"
+if (-not (Test-Path $pcrt)) { throw "Sencrypt made no certificate for the panel's name $pnlHost (panel_ssl_tx: $(PpSql "SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc = 'panel_ssl_tx'"))" }
+$newThumb = Thumb $pcrt
+DaemonNow
+$ok = $false
+for ($i = 0; $i -lt 80 -and -not $ok; $i++) {
+    Start-Sleep 3
+    try { $ok = (CertOn $pnlHost 443) -eq $newThumb } catch { }
+    if (-not $ok -and $i % 30 -eq 29) { DaemonNow }
+}
+if (-not $ok) { throw "the panel's certificate made on the Sencrypt page is not served on 443 (server.crt: $(Thumb $srv), want $newThumb; daemon log: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Panel certificate') -join ' / '))" }
+if ((Thumb "$srv.installer") -ne $instThumb) { throw "the installer's certificate was not kept beside it (server.crt.installer)" }
+Ok "the panel's own certificate made on the Sencrypt page ($pnlHost) is the server's on 443; the installer's is kept beside it"
+if ($mailUp) {
+    $ok = $false
+    for ($i = 0; $i -lt 40 -and -not $ok; $i++) { try { $ok = (CertOn $pnlHost 993) -eq $newThumb } catch { }; if (-not $ok) { Start-Sleep 3 } }
+    if (-not $ok) { throw "IMAPS (993) does not show the panel's new certificate (daemon log: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Panel certificate') -join ' / '))" }
+    Ok 'the mail server (IMAPS 993) shows it too'
+}
+$p = Page '/?module=sencrypt' $null
+$p = Page '/?module=sencrypt&action=TPDelete' @{ csfr_token = (Token $p.Content); inName = $pnlHost }
+if (Test-Path $pcrt) { throw "deleting the panel's certificate on the Sencrypt page left $pcrt" }
+DaemonNow
+$ok = $false
+for ($i = 0; $i -lt 80 -and -not $ok; $i++) {
+    Start-Sleep 3
+    try { $ok = (Thumb $srv) -eq $instThumb -and (CertOn $pnlHost 443) -eq $instThumb } catch { }
+    if (-not $ok -and $i % 30 -eq 29) { DaemonNow }
+}
+if (-not $ok) { throw "after deleting the panel's certificate, the installer's is not back (server.crt: $(Thumb $srv), want $instThumb; daemon log: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Panel certificate') -join ' / '))" }
+if ($mailUp) {
+    $ok = $false
+    for ($i = 0; $i -lt 40 -and -not $ok; $i++) { try { $ok = (CertOn $pnlHost 993) -eq $instThumb } catch { }; if (-not $ok) { Start-Sleep 3 } }
+    if (-not $ok) { throw 'after deleting the panel''s certificate, IMAPS (993) does not show the installer''s again' }
+}
+Ok "the panel's certificate deleted on the Sencrypt page: the installer's is the server's again$(if ($mailUp) { ' (443 and 993)' })"
+
 # --- DNS: the default records made on the DNS Manager page are answered by CoreDNS (the daemon writes db.DOMAIN, marked as
 # the panel's; CoreDNS reads it by itself); a zone the administrator made with dnszone.ps1 is never touched
 $zones = "$Root\configs\dns\zones"
