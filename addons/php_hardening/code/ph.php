@@ -120,11 +120,25 @@ class ph
      */
     static function Versions()
     {
+        // (Windows: no Snuffleupagus build exists for it, so no PHP is offered)
+        if (self::Win()) {
+            return array();
+        }
         $out = array(sys_phpversions::DefaultVersion() => 'system');
         foreach (sys_phpversions::Installed() as $v) {
             $out[$v] = 'bundle';
         }
         return $out;
+    }
+
+    /**
+     * Is this a Windows panel? (sys_versions::IsWindows, in the panels that run on Windows.)
+     *
+     * @return bool
+     */
+    static function Win()
+    {
+        return class_exists('sys_versions') && method_exists('sys_versions', 'IsWindows') && sys_versions::IsWindows();
     }
 
     /**

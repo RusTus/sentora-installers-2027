@@ -64,6 +64,9 @@ class ctrl_options
         $w = getenv('PH_W');
         $o = array('sentora_root' => $w . '/panel/', 'hosted_dir' => $w . '/hosted/', 'apache_vhost' => $w . '/apache/httpd-vhosts.conf',
             'apache_sn' => 'apache2', 'sentora_domain' => 'panel.example', 'log_dir' => $w . '/logs/', 'zsudo' => '');
+        // (a test's own: PH_OPTS, JSON)
+        $x = json_decode((string) getenv('PH_OPTS'), true);
+        $o = is_array($x) ? $x + $o : $o;
         return isset($o[$n]) ? $o[$n] : '';
     }
 }

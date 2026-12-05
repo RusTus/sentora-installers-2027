@@ -265,6 +265,14 @@ class ph_bans
     static function OwnIgnored()
     {
         $out = array('127.0.0.1/8', '::1');
+        if (ph::Win()) {
+            // (Windows: no fail2ban; the server's own address from the panel's settings)
+            $own = self::Ip((string) ctrl_options::GetSystemOption('server_ip'));
+            if ($own !== '') {
+                $out[] = $own;
+            }
+            return $out;
+        }
         $conf = (string) @file_get_contents(self::Path('fail2ban_dir') . '/jail.d/sentora.conf');
         if (preg_match('/^\s*ignoreip\s*=\s*(.+)$/m', $conf, $m)) {
             foreach (preg_split('/\s+/', trim($m[1])) as $n) {
@@ -365,6 +373,9 @@ class ph_bans
      */
     static function DaemonRun($now = null)
     {
+        if (ph::Win()) {
+            return ph_winbans::DaemonRun($now);
+        }
         $now = $now === null ? time() : (int) $now;
         $log = array();
         $dir = self::Path('fail2ban_dir');
@@ -544,6 +555,9 @@ class ph_bans
      */
     static function AllOff()
     {
+        if (ph::Win()) {
+            return ph_winbans::AllOff();
+        }
         $dir = self::Path('fail2ban_dir');
         $any = false;
         foreach (array_merge(array($dir . '/jail.d/' . self::JAIL_FILE), array_map(function ($f) use ($dir) { return $dir . '/filter.d/' . $f; }, array_keys(self::Filters()))) as $f) {

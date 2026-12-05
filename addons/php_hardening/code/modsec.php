@@ -280,7 +280,9 @@ class ph_modsec
             return self::Problem('The OWASP rules are missing from %s: sentora-update puts them back.', self::CrsDir());
         }
         $inc = dirname((string) ctrl_options::GetSystemOption('apache_vhost')) . '/httpd.conf';
-        if ($dir === '' || !is_dir($dir) || strpos((string) @file_get_contents($inc), 'IncludeOptional ' . $dir . '/*.conf') === false) {
+        // (the line Sentora's httpd.conf has for it: the folder's own path, in quotes on Windows)
+        $incLine = '#^[ \t]*IncludeOptional[ \t]+"?' . preg_quote($dir, '#') . '/\*\.conf"?[ \t]*\r?$#m' . (ph::Win() ? 'i' : '');
+        if ($dir === '' || !is_dir($dir) || !preg_match($incLine, (string) @file_get_contents($inc))) {
             return self::Problem('Sentora\'s Apache settings (%s) do not include the ModSecurity folder yet: sentora-update adds it.', $inc);
         }
         if (!is_file($file) && self::Loaded()) {
@@ -298,7 +300,9 @@ class ph_modsec
         $data = rtrim(sys_platform::Get('modsec_data_dir'), '/');
         if ($data !== '' && !is_dir($data)) {
             @mkdir($data, 0750, true);
-            @chown($data, sys_platform::Get('web_user'));
+            if (!ph::Win()) {
+                @chown($data, sys_platform::Get('web_user'));
+            }
         }
         ph_daemon::Write($file, $text);
         list($ok, $why) = self::Test();
@@ -338,7 +342,13 @@ class ph_modsec
      */
     static function Test()
     {
-        list($rc, $out) = ph_daemon::Run(sys_platform::Get('apache_ctl') . ' configtest');
+        if (ph::Win()) {
+            // (Windows: httpd.exe -t on Sentora's httpd.conf, as the panel's own vhosts are tested)
+            list($rc, $out) = ph_daemon::Run(self::WinHttpd('-t'));
+            $rc = $rc === 0 && stripos($out, 'Syntax OK') !== false ? 0 : ($rc === 0 ? 1 : $rc);
+        } else {
+            list($rc, $out) = ph_daemon::Run(sys_platform::Get('apache_ctl') . ' configtest');
+        }
         // Apache's complaint: its first two lines (where, then what)
         $lines = array();
         foreach (explode("\n", $out) as $l) {
@@ -358,6 +368,9 @@ class ph_modsec
      */
     static function Reload($restart = false)
     {
+        if (ph::Win()) {
+            return self::WinReload($restart);
+        }
         $svc = escapeshellarg((string) ctrl_options::GetSystemOption('apache_sn'));
         if ($restart || ph_daemon::Run('systemctl reload ' . $svc)[0] !== 0) {
             ph_daemon::Run('systemctl restart ' . $svc);
@@ -391,8 +404,68 @@ class ph_modsec
      */
     static function Loaded()
     {
-        list(, $out) = ph_daemon::Run(sys_platform::Get('apache_modules_cmd'));
-        return strpos($out, 'security2_module') !== false;
+        return strpos(self::Modules(), 'security2_module') !== false;
+    }
+
+    /**
+     * The list of Apache's loaded modules (apache_modules_cmd; on Windows httpd.exe -M).
+     *
+     * @return string
+     */
+    static function Modules()
+    {
+        list(, $out) = ph_daemon::Run(ph::Win() ? self::WinHttpd('-M') : sys_platform::Get('apache_modules_cmd'));
+        return $out;
+    }
+
+    // ----- Windows -----
+
+    /**
+     * httpd.exe with Sentora's httpd.conf and one switch (-t, -M).
+     *
+     * @param string $switch
+     * @return string
+     */
+    static function WinHttpd($switch)
+    {
+        $httpd = str_replace('/', '\\', (string) ctrl_options::GetSystemOption('httpd_exe'));
+        $conf = str_replace('/', '\\', dirname((string) ctrl_options::GetSystemOption('apache_vhost')) . '/httpd.conf');
+        return '"' . $httpd . '" ' . $switch . ' -f "' . $conf . '"';
+    }
+
+    /**
+     * Windows: Apache's gentle restart (the root jobs' service does it, as for the panel's own sites), then check it
+     * runs. A full restart is the same request there: Apache on Windows has one kind.
+     *
+     * @param bool $restart
+     * @return bool
+     */
+    static function WinReload($restart = false)
+    {
+        $svc = (string) ctrl_options::GetSystemOption('apache_sn');
+        if (!preg_match('/^[A-Za-z0-9-]{1,40}$/', $svc)) {
+            return false;
+        }
+        if (ph_daemon::$run) {
+            ph_daemon::Run('zsudo service ' . $svc . ' graceful');
+        } elseif (class_exists('sys_winvhosts') && method_exists('sys_winvhosts', 'Restart')) {
+            sys_winvhosts::Restart();
+        } else {
+            ph_daemon::Run('"' . str_replace('/', '\\', (string) ctrl_options::GetSystemOption('httpd_exe')) . '" -k restart -n ' . $svc);
+        }
+        for ($i = 0; $i < 15; $i++) {
+            if (preg_match('/STATE\s*:\s*4\s+RUNNING/', ph_daemon::Run('sc query ' . $svc)[1])) {
+                // (a gentle restart: Apache's new process reads the settings a moment after the service says so)
+                if (!ph_daemon::$run) {
+                    sleep(2);
+                }
+                return true;
+            }
+            if (!ph_daemon::$run) {
+                sleep(1);
+            }
+        }
+        return false;
     }
 
     /**

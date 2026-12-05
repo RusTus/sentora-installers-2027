@@ -83,8 +83,8 @@ Ok 'Repo Browser: the repository read, zGod installed from it and its page loads
 $tr = "$Root\panel\testrepo"
 New-Item -ItemType Directory -Path $tr -Force | Out-Null
 $srcRepo = Join-Path $PSScriptRoot '..\..\..\sentora-repo'
-foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'quickfig.zpp', 'quickfig.xml', 'apps.zpp', 'apps.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
-[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`nquickfig`napps`n")
+foreach ($f in @('PHP-Adminer.zpp', 'PHP-Adminer.xml', 'payment_plans.zpp', 'payment_plans.xml', 'docker_hosting.zpp', 'docker_hosting.xml', 'quickfig.zpp', 'quickfig.xml', 'apps.zpp', 'apps.xml', 'php_hardening.zpp', 'php_hardening.xml', 'SHA256SUMS')) { Copy-Item (Join-Path $srcRepo $f) $tr -Force }
+[IO.File]::WriteAllText("$tr\packages.txt", "PHP-Adminer`npayment_plans`ndocker_hosting`nquickfig`napps`nphp_hardening`n")
 # (this repository alone while PHP-Adminer and Payment Plans are installed: zppy takes a module from the first list that has it)
 $repoList = "$Root\panel\etc\zppy-cache\repo.list"
 $repoKeep = Get-Content $repoList -Raw
@@ -111,6 +111,10 @@ RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::apps' }
 RunDaemonNow
 $apSt = ''
 for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $apSt = RbLast '%install%apps%'; if ($apSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+RbQueue 'AddModule' @{ inInstallModule = '127.0.0.1/testrepo:::php_hardening' }
+RunDaemonNow
+$whSt = ''
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; $whSt = RbLast '%install%php_hardening%'; if ($whSt -match '^(done|failed) ') { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
 [IO.File]::WriteAllText($repoList, $repoKeep)
 # (Docker Hosting: its nodes are Linux servers; the panel's side runs on Windows. Installed, its page loads, the daemon
 # runs it, and the app backups' folder is beside the panel's with Apache's account allowed to change it)
@@ -457,6 +461,77 @@ if ($apState -ne 'removed' -or (Test-Path $blog)) { throw "Apps: WordPress was n
 $apDb = PpSql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zadmin\_wp%'"
 if ($apDb -ne '0') { throw "Apps: the removed app's database is still there" }
 Ok 'Apps: removed on its page: its folder and its database are gone'
+# --- Web Hardening (from this branch's add-ons): ModSecurity switched on through its page turns attacks on a website
+# away (403) and lets an ordinary request through; a ban by hand is a block rule in Windows Firewall, gone on Unban;
+# flood protection's every-minute task (SYSTEM) bans an address that sent too many requests in a minute
+if ($whSt -notmatch '^done ') { throw "Web Hardening was not installed from this branch's add-ons: $whSt" }
+function Code($h, $path) { $ErrorActionPreference = 'Continue'; (& curl.exe -s --max-time 30 -o NUL -w '%{http_code}' -H "Host: $h" "http://127.0.0.1$path" 2>&1) -join '' }
+function WhPage($tab, $action, $body) { $q = Page ("/?module=php_hardening" + $(if ($tab) { "&tab=$tab" })) $null; $b = @{ csfr_token = (Token $q.Content) }; foreach ($k in $body.Keys) { $b[$k] = $body[$k] }; return Page ("/?module=php_hardening" + $(if ($tab) { "&tab=$tab" }) + "&action=$action") $b }
+function WhDaemonLog { (Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Web Hardening' | Select-Object -Last 5) -join ' / ' }
+$c = (Page '/?module=php_hardening' $null).Content
+if ($c -match 'Unable to find requested module|Fatal error|Uncaught|Warning:' -or $c -notmatch 'ModSecurity \(in Apache\)' -or $c -notmatch 'Not on Windows') { throw 'Web Hardening: its page does not load the Windows way' }
+$msConf = "$Root\configs\apache\modsecurity.d\sentora-web-hardening.conf"
+$null = WhPage '' 'ModSec' @{ inMsMode = 'on'; inMsLevel = '1'; inMsThreshold = '5' }
+RunDaemonNow
+for ($i = 0; $i -lt 40 -and -not (Test-Path $msConf); $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+if (-not (Test-Path $msConf)) { throw "Web Hardening: ModSecurity was not switched on ($(WhDaemonLog))" }
+Start-Sleep 5
+$mods = (& "$Root\bin\apache\bin\httpd.exe" -M -f "$Root\configs\apache\httpd.conf" 2>&1) -join ' '
+if ($mods -notmatch 'security2_module' -or $mods -notmatch 'reqtimeout_module') { throw "Web Hardening: Apache has not loaded ModSecurity and mod_reqtimeout: $mods" }
+$xss = Code $dom '/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E'; $sqli = Code $dom '/?id=1%27%20OR%20%271%27%3D%271%27%20--%20'; $trav = Code $dom '/?file=../../../../windows/win.ini'; $plain = Code $dom '/?page=about&lang=en'
+if ($xss -ne '403' -or $sqli -ne '403' -or $trav -ne '403') { throw "Web Hardening: ModSecurity did not turn the attacks away (cross-site scripting $xss, SQL injection $sqli, path traversal $trav; 403 expected) ($(WhDaemonLog))" }
+if ($plain -eq '403' -or $plain -eq '000') { throw "Web Hardening: an ordinary request was refused ($plain)" }
+$pnlHost = PpSql "SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc = 'sentora_domain'"
+$pnl = Code $pnlHost '/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E'
+if ($pnl -eq '403') { throw 'Web Hardening: the panel itself was blocked (it is only watched)' }
+RunDaemonNow
+$caught = '0'
+for ($i = 0; $i -lt 20; $i++) { Start-Sleep 3; $caught = PpSql "SELECT COUNT(*) FROM sentora_core.x_ph_caught WHERE ca_feature_vc = 'modsecurity' AND ca_action_vc = 'drop'"; if ([int]$caught -ge 3) { break }; if ($i % 10 -eq 9) { RunDaemonNow } }
+if ([int]$caught -lt 3) { throw "Web Hardening: the blocked requests are not in its list ($caught)" }
+Ok "Web Hardening: installed from this branch's add-ons; ModSecurity switched on through its page: cross-site scripting, SQL injection and path traversal 403, an ordinary request $plain, the panel itself only watched ($pnl); $caught blocked requests in its list"
+$null = WhPage '' 'ModSec' @{ inMsMode = 'off'; inMsLevel = '1'; inMsThreshold = '5' }
+RunDaemonNow
+for ($i = 0; $i -lt 40 -and (Test-Path $msConf); $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+Start-Sleep 5
+if ((Test-Path $msConf) -or (Code $dom '/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E') -eq '403') { throw 'Web Hardening: ModSecurity was not switched off again' }
+if ((Get-Service (PpSql "SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc = 'apache_sn'")).Status -ne 'Running') { throw 'Web Hardening: Apache does not run after ModSecurity was switched off' }
+Ok 'Web Hardening: ModSecurity switched off again: its file gone, Apache runs, the same request passes'
+# bans by hand: Windows Firewall
+function BanRule { @(Get-NetFirewallRule -DisplayName 'Sentora Web Hardening bans' -ErrorAction SilentlyContinue | ForEach-Object { ($_ | Get-NetFirewallAddressFilter).RemoteAddress }) }
+$null = WhPage 'bans' 'Ban' @{ inBanIp = '203.0.113.77'; inBanHours = '1'; inBanWhy = 'Windows test' }
+for ($i = 0; $i -lt 30 -and (BanRule) -notcontains '203.0.113.77'; $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+$rule = @(Get-NetFirewallRule -DisplayName 'Sentora Web Hardening bans' -ErrorAction SilentlyContinue)
+if ((BanRule) -notcontains '203.0.113.77' -or $rule[0].Action -ne 'Block' -or $rule[0].Direction -ne 'Inbound' -or $rule[0].Enabled -ne 'True') { throw "Web Hardening: the ban by hand is not a block rule in Windows Firewall ($((BanRule) -join ', ')) ($(WhDaemonLog))" }
+$c = (Page '/?module=php_hardening&tab=bans' $null).Content
+if ($c -notmatch '203\.0\.113\.77' -or $c -notmatch 'Windows Firewall (on|off)' -or $c -match 'fail2ban') { throw 'Web Hardening: the Bans page does not show the ban the Windows way' }
+$null = WhPage 'bans' 'Unban' @{ inUnban = '203.0.113.77' }
+for ($i = 0; $i -lt 30 -and (BanRule) -contains '203.0.113.77'; $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+if ((BanRule) -contains '203.0.113.77') { throw 'Web Hardening: Unban did not take the address out of Windows Firewall' }
+Ok 'Web Hardening: a ban by hand is an inbound block rule in Windows Firewall ("Sentora Web Hardening bans"), shown on the Bans page; Unban takes it away'
+# flood protection: on through its page; the daemon sets up the every-minute task; an address over the limit in a
+# website's log is banned by that task (the daemon not asked)
+$null = WhPage 'flood' 'Flood' @{ inFloodOn = '1'; inFloodLimit = '30'; inFloodMinutes = '10' }
+RunDaemonNow
+for ($i = 0; $i -lt 30 -and -not (Get-ScheduledTask -TaskName 'Sentora Web Hardening' -ErrorAction SilentlyContinue); $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+$ft = Get-ScheduledTask -TaskName 'Sentora Web Hardening' -ErrorAction SilentlyContinue
+if (-not $ft -or $ft.Principal.UserId -notmatch 'SYSTEM') { throw "Web Hardening: flood protection's every-minute task was not set up ($(WhDaemonLog))" }
+$floodLog = "$Root\logs\domains\zadmin\floodtest.example-access.log"
+[IO.File]::WriteAllText($floodLog, '')
+# (the task sees the new log once, from its end; then the requests come)
+Start-Sleep 75
+$t = [DateTime]::UtcNow.ToString('dd/MMM/yyyy:HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+$lines = (1..45 | ForEach-Object { "203.0.113.88 - - [$t +0000] `"GET /search?q=$_ HTTP/1.1`" 200 512 `"-`" `"flood-test`" 900" }) -join "`n"
+[IO.File]::AppendAllText($floodLog, $lines + "`n")
+for ($i = 0; $i -lt 40 -and (BanRule) -notcontains '203.0.113.88'; $i++) { Start-Sleep 3 }
+if ((BanRule) -notcontains '203.0.113.88') { throw "Web Hardening: the every-minute task did not ban an address with 45 requests in a minute ($((Get-ScheduledTaskInfo -TaskName 'Sentora Web Hardening').LastTaskResult)) ($(WhDaemonLog))" }
+Ok 'Web Hardening: flood protection: its every-minute task (SYSTEM) banned an address that sent 45 requests in a minute, in Windows Firewall'
+$null = WhPage 'bans' 'Unban' @{ inUnban = '203.0.113.88' }
+$null = WhPage 'flood' 'Flood' @{ inFloodOn = '0'; inFloodLimit = '300'; inFloodMinutes = '60' }
+RunDaemonNow
+for ($i = 0; $i -lt 30 -and ((Get-ScheduledTask -TaskName 'Sentora Web Hardening' -ErrorAction SilentlyContinue) -or (BanRule)); $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
+Remove-Item $floodLog -Force -ErrorAction SilentlyContinue
+if ((Get-ScheduledTask -TaskName 'Sentora Web Hardening' -ErrorAction SilentlyContinue) -or (BanRule)) { throw 'Web Hardening: flood protection off: its task or its ban rule is still there' }
+Ok 'Web Hardening: flood protection off: its task and the ban rule are gone'
 # --- another PHP version for one domain (Domains page): the account's own service runs it too (its own php-cgi and
 # pool), still as the account's Windows account; back to the panel's PHP, the domain goes back
 # (a failure here is reported at the very end, so the checks after it still run)

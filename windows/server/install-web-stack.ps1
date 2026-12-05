@@ -160,6 +160,11 @@ $Pkg = @{
     Python = @{ Name = 'Python 3.14.10 (embeddable, for Matomo''s log importer)'
                 Url  = 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip'
                 Sha  = '90905E64A840557D8C1BC4F5B74DB3D7EE85E3FFB217611CAC1C7813ACEA4159'; Top = '' }
+    # (the panel only: Apache's web application firewall, switched on by the Web Hardening add-on; the SHA-256 of Apache
+    #  Lounge's file, taken 2026-12-05: it publishes none)
+    ModSec = @{ Name = 'ModSecurity 2.9.15 (Apache Lounge, VS18, x64; off until Web Hardening switches it on)'
+                Url  = 'https://www.apachelounge.com/download/VS18/modules/mod_security-2.9.15-win64-VS18.zip'
+                Sha  = 'B04D90A6A1B12DBADEBC314256E0C1491C80297A3D99D21984482557B1B01502'; Top = 'mod_security' }
     PhpImap = @{ Name = 'php_imap 1.0.3 for PHP 8.5 (for Z-Push)'
                 Url  = 'https://downloads.php.net/~windows/pecl/releases/imap/1.0.3/php_imap-1.0.3-8.5-ts-vs17-x64.zip'
                 Sha  = 'FAC1258FFAB3425411770FDB0B1BFDD66F51EECBF22345AA259AEC4CA873C342'; Top = '' }
@@ -447,6 +452,7 @@ try {
     Say 'Downloading (each file checked before it is used)'
     $zips = @{}
     foreach ($k in @('Apache', 'Php', 'MySQL')) { $zips[$k] = Get-Verified $Pkg[$k] }
+    if ($WithPanel) { $zips['ModSec'] = Get-Verified $Pkg.ModSec }
 
     $vc = Join-Path $Dl 'vc_redist.x64.exe'
     Invoke-WebRequest -Uri $VcRedistUrl -OutFile $vc -UseBasicParsing
@@ -489,6 +495,16 @@ try {
         Start-Sleep -Milliseconds 500
     }
     Expand-Into $zips.Apache $Pkg.Apache.Top $ApacheDir; Ok "Apache  -> $ApacheDir"
+    if ($WithPanel) {
+        # ModSecurity's module into Apache's folder (replaced above, so every run); Apache loads it only when the Web
+        # Hardening add-on writes its settings into configs\apache\modsecurity.d
+        $msStage = Join-Path $Tmp 'modsecurity'
+        Expand-Into $zips.ModSec $Pkg.ModSec.Top $msStage
+        Copy-Item (Join-Path $msStage 'mod_security2.so') (Join-Path $ApacheDir 'modules\mod_security2.so') -Force
+        Copy-Item (Join-Path $msStage 'yajl.dll') (Join-Path $ApacheDir 'bin\yajl.dll') -Force
+        Remove-Item $msStage -Recurse -Force
+        Ok "ModSecurity -> $ApacheDir\modules (off until Web Hardening switches it on)"
+    }
     Expand-Into $zips.Php    $Pkg.Php.Top    $PhpDir;    Ok "PHP     -> $PhpDir"
     Expand-Into $zips.MySQL  $Pkg.MySQL.Top  $MySQLDir;  Ok "MySQL   -> $MySQLDir"
     $sslDir = Join-Path $PhpDir 'extras\ssl'
@@ -858,6 +874,16 @@ end
     </IfModule>
 </IfModule>
 "@ } else { '' }
+    # ModSecurity, when the Web Hardening add-on switches it on (its folder is empty otherwise; written by the panel's
+    # daemon, SYSTEM: Apache's account only reads it); the add-on looks for this line by its path
+    $msBlock = ''
+    if ($WithPanel) {
+        $msDir = Join-Path $Cfg 'apache\modsecurity.d'
+        if (-not (Test-Path $msDir)) { New-Item -ItemType Directory -Path $msDir | Out-Null }
+        $msData = Join-Path $Root 'data\modsecurity'
+        if (-not (Test-Path $msData)) { New-Item -ItemType Directory -Path $msData | Out-Null }
+        $msBlock = "# ModSecurity, when the Web Hardening add-on switches it on (empty otherwise)`r`nIncludeOptional `"$(& $Fwd $msDir)/*.conf`"`r`n"
+    }
     $conf = Join-Path $Cfg 'apache\httpd.conf'
     Write-Utf8NoBom $conf @"
 # Made by install-zpanel-stack.ps1; run it again to rewrite this file. Your own sites go in httpd-vhosts.conf.
@@ -889,6 +915,8 @@ LoadModule include_module modules/mod_include.so
 LoadModule log_config_module modules/mod_log_config.so
 LoadModule mime_module modules/mod_mime.so
 LoadModule negotiation_module modules/mod_negotiation.so
+# (slow attacks, Slowloris: a connection that does not send its request in time is closed; Apache's defaults)
+LoadModule reqtimeout_module modules/mod_reqtimeout.so
 LoadModule rewrite_module modules/mod_rewrite.so
 LoadModule setenvif_module modules/mod_setenvif.so
 $(if ($hasLua) { "LoadModule status_module modules/mod_status.so`r`nLoadModule lua_module modules/mod_lua.so`r`n" })LoadModule socache_shmcb_module modules/mod_socache_shmcb.so
@@ -952,6 +980,7 @@ AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript appl
 Header always set X-Content-Type-Options "nosniff"
 Header always set X-Frame-Options "SAMEORIGIN"
 
+$msBlock
 # HTTPS (the port, TLS, the site for names no website claims) and the webmail's site: before the other sites, so the
 # first site on the HTTPS port is the server's own
 IncludeOptional "`${ZROOT}/configs/apache/ssl.conf"
@@ -2203,6 +2232,11 @@ switch ($Do) {
             $settings['php_versions_enabled'] = ($phpExtra -join ',')
             # Mail Config: the files its daemon writes (the webmail's settings, ActiveSync's switch in the mail site)
             $settings['webmail_panel_conf'] = "$fwdRoot/configs/stalwart/roundcube-panel.inc.php"; $settings['mail_apache_conf'] = "$fwdRoot/configs/apache/mail-panel.conf"
+            # Apache's own logs; ModSecurity (Web Hardening): its module, its data folder (Apache writes it) and the folder
+            # httpd.conf includes for it (the daemon writes it)
+            $settings['apache_log_dir'] = "$fwdRoot/logs/apache"
+            $settings['modsec_module'] = (& $Fwd (Join-Path $ApacheDir 'modules\mod_security2.so')); $settings['modsec_unique_id_module'] = (& $Fwd (Join-Path $ApacheDir 'modules\mod_unique_id.so'))
+            $settings['modsec_data_dir'] = "$fwdRoot/data/modsecurity"; $settings['modsec_conf_dir'] = "$fwdRoot/configs/apache/modsecurity.d"
             $q = ''
             foreach ($k in $settings.Keys) {
                 $v = "$($settings[$k])".Replace('\', '\\').Replace("'", "''")
@@ -2337,7 +2371,7 @@ switch ($Do) {
                      (Join-Path $Cfg 'stalwart\mailscan-key.txt'), (Join-Path $Cfg 'stalwart\roundcube.inc.php'), (Join-Path $Cfg 'stalwart\roundcube-panel.inc.php'))) { Grant-Apache $p 'RX' }
     # write: its logs, temp files, sessions and the webmail's and ActiveSync's own data
     foreach ($p in @((Join-Path $ApacheDir 'logs'), (Join-Path $Logs 'apache'), (Join-Path $Logs 'php'), (Join-Path $Logs 'roundcube'), (Join-Path $Logs 'z-push'),
-                     (Join-Path $Logs 'panel'), $Tmp, (Join-Path $Root 'data\z-push'),
+                     (Join-Path $Logs 'panel'), $Tmp, (Join-Path $Root 'data\z-push'), (Join-Path $Root 'data\modsecurity'),
                      (Join-Path $Root 'panel\etc\apps\matomo\tmp'), (Join-Path $Root 'panel\etc\apps\matomo\config'))) { Grant-Apache $p 'M' }
     # the mail virus check's refusals (scan.php runs as Apache's account; the panel's SpamAV pages count them): that one
     # file, not ClamAV's own logs

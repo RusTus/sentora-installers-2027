@@ -280,7 +280,7 @@ class module_controller extends ctrl_module
             return $out . '<div class="ph-card"><p>' . self::t('Only administrators can use Web Hardening.') . '</p></div>';
         }
         $tab = isset($_GET['tab']) && is_string($_GET['tab']) ? $_GET['tab'] : '';
-        $tabs = array('' => 'Web firewall and PHP', 'bans' => 'Bans', 'flood' => 'Flood protection');
+        $tabs = array('' => ph::Win() ? 'Web firewall' : 'Web firewall and PHP', 'bans' => 'Bans', 'flood' => 'Flood protection');
         $tab = isset($tabs[$tab]) ? $tab : '';
         $bar = '<nav class="ph-tabs ph-pagetabs" aria-label="' . self::t('Web Hardening') . '">';
         foreach ($tabs as $k => $label) {
@@ -292,6 +292,9 @@ class module_controller extends ctrl_module
         }
         if ($tab === 'flood') {
             return $out . $bar . self::FloodPage();
+        }
+        if (ph::Win()) {
+            return $out . $bar . self::Intro() . self::ModSecCard() . self::WinPhpCard() . self::CaughtCard();
         }
         return $out . $bar . self::Intro() . self::ModSecCard() . self::VersionsCard() . self::RulesCard() . self::ExemptCard() . self::CaughtCard();
     }
@@ -320,7 +323,7 @@ class module_controller extends ctrl_module
         }
         $zsudo = (string) ctrl_options::GetSystemOption('zsudo');
         $rc = 1;
-        if ($zsudo !== '' && is_executable($zsudo) && function_exists('exec')) {
+        if ($zsudo !== '' && (method_exists('sys_versions', 'CanRun') ? sys_versions::CanRun($zsudo) : is_executable($zsudo)) && function_exists('exec')) {
             $out = array();
             exec(escapeshellcmd($zsudo) . ' daemon-run 2>&1', $out, $rc);
         }
@@ -551,9 +554,10 @@ class module_controller extends ctrl_module
     {
         $wait = ph_bans::Asked() ? ' data-ph-wait="1"' : '';
         $pill = $st['at'] === 0 ? '<span class="ph-pill is-wait">' . self::t('not looked yet') . '</span>'
-            : ($st['running'] ? '<span class="ph-pill is-ok">' . self::t('fail2ban running') . '</span>' : '<span class="ph-pill is-bad">' . self::t('fail2ban not running') . '</span>');
+            : (ph::Win() ? ($st['running'] ? '<span class="ph-pill is-ok">' . self::t('Windows Firewall on') . '</span>' : '<span class="ph-pill is-bad">' . self::t('Windows Firewall off') . '</span>')
+                : ($st['running'] ? '<span class="ph-pill is-ok">' . self::t('fail2ban running') . '</span>' : '<span class="ph-pill is-bad">' . self::t('fail2ban not running') . '</span>'));
         return '<div class="ph-card ph-live-head"' . $wait . '><div>' . $pill . ' <span class="ph-muted">' . self::t('Looked %s', array(self::Ago($st['at'])))
-            . ($st['version'] !== '' ? ' &middot; fail2ban ' . self::h($st['version']) : '') . '</span>'
+            . ($st['version'] !== '' && !ph::Win() ? ' &middot; fail2ban ' . self::h($st['version']) : '') . '</span>'
             . ($st['problem'] !== '' ? '<div class="ph-note">' . self::h(ui_language::translate($st['problem'])) . '</div>' : '') . '</div>'
             . '<form method="post" class="ph-inline" action="./?module=' . self::Folder() . '&amp;tab=' . (isset($_GET['tab']) && $_GET['tab'] === 'flood' ? 'flood' : 'bans') . '&amp;action=BansLook">' . runtime_csfr::Token()
             . '<button class="btn btn-default btn-sm" type="submit">' . self::t('Look now') . '</button></form></div>';
@@ -581,7 +585,7 @@ class module_controller extends ctrl_module
         $flood = count(isset($st['jails'][ph_bans::FLOOD]) ? $st['jails'][ph_bans::FLOOD] : array());
         $tiles = '<div class="ph-tiles">'
             . '<div class="ph-tile' . ($rows ? ' is-bad' : '') . '"><b>' . count($byIp) . '</b><span>' . self::t('addresses banned now') . '</span></div>'
-            . '<div class="ph-tile"><b>' . count($st['jails']) . '</b><span>' . self::t('jails watching') . '</span></div>'
+            . (ph::Win() ? '' : '<div class="ph-tile"><b>' . count($st['jails']) . '</b><span>' . self::t('jails watching') . '</span></div>')
             . '<div class="ph-tile' . ($flood ? ' is-watch' : '') . '"><b>' . $flood . '</b><span>' . self::t('for too many requests') . '</span></div>'
             . '<div class="ph-tile"><b>' . count(ph_bans::Never()) . '</b><span>' . self::t('never banned') . '</span></div></div>';
         $asked = '';
@@ -602,7 +606,8 @@ class module_controller extends ctrl_module
             . ($asked !== '' ? '<ul class="ph-asked">' . $asked . '</ul>' : '')
             . ($table !== '' ? '<div class="ph-scroll ph-bans-box"><table class="ph-table ph-bans"><thead><tr><th>' . self::t('Address') . '</th><th>' . self::t('Why') . '</th><th>' . self::t('Since') . '</th><th>' . self::t('Until') . '</th><th></th></tr></thead><tbody>' . $table . '</tbody></table></div>'
                 : '<p class="ph-muted">' . self::t($st['at'] ? 'Nobody is banned right now.' : 'The server has not looked yet: Look now, or wait for its next run.') . '</p>')
-            . '<p class="ph-muted">' . self::t('Addresses are banned by fail2ban when they keep failing to log in (SSH, mail, FTP, webmail, the panel, phpMyAdmin), send too many requests (Flood protection), or are banned here by hand. Unban takes an address out of every jail.') . '</p></div>';
+            . '<p class="ph-muted">' . (ph::Win() ? self::t('Addresses are banned when they send too many requests (Flood protection) or are banned here by hand, with a block rule in Windows Firewall ("Sentora Web Hardening bans"). Unban takes an address out of both.')
+                : self::t('Addresses are banned by fail2ban when they keep failing to log in (SSH, mail, FTP, webmail, the panel, phpMyAdmin), send too many requests (Flood protection), or are banned here by hand. Unban takes an address out of every jail.')) . '</p></div>';
         $mine = self::MyIp();
         $ban = '<div class="ph-card"><h3>' . self::t('Ban an address') . '</h3>'
             . '<form method="post" class="ph-banform" action="./?module=' . self::Folder() . '&amp;tab=bans&amp;action=Ban">' . runtime_csfr::Token()
@@ -611,11 +616,12 @@ class module_controller extends ctrl_module
             . '<option value="168">' . self::t('for a week') . '</option><option value="720">' . self::t('for 30 days') . '</option><option value="0">' . self::t('until unbanned') . '</option></select>'
             . '<input class="form-control" type="text" name="inBanWhy" maxlength="200" placeholder="' . self::t('Why (optional)') . '" aria-label="' . self::t('Why') . '">'
             . '<button class="btn btn-danger btn-sm" type="submit">' . self::t('Ban') . '</button></form>'
-            . '<p class="ph-muted">' . self::t('Banned from every port of this server: websites, mail, FTP and SSH.') . '</p></div>';
+            . '<p class="ph-muted">' . self::t(ph::Win() ? 'Banned from every port of this server: websites, mail, FTP and Remote Desktop.' : 'Banned from every port of this server: websites, mail, FTP and SSH.') . '</p></div>';
         $never = '<div class="ph-card"><h3>' . self::t('Never ban') . '</h3>'
             . '<form method="post" action="./?module=' . self::Folder() . '&amp;tab=bans&amp;action=Never">' . runtime_csfr::Token()
             . '<textarea class="form-control ph-never" name="inNever" rows="4" aria-label="' . self::t('Never ban') . '" placeholder="203.0.113.7&#10;198.51.100.0/24">' . self::h(implode("\n", ph_bans::Never())) . '</textarea>'
-            . '<p class="ph-muted">' . self::t('One address or network per line: your office, your monitoring service. No jail bans them, flood protection included. This server\'s own addresses are never banned anyway.')
+            . '<p class="ph-muted">' . self::t(ph::Win() ? 'One address or network per line: your office, your monitoring service. They are never banned, by hand or for too many requests. This server\'s own address is never banned anyway.'
+                : 'One address or network per line: your office, your monitoring service. No jail bans them, flood protection included. This server\'s own addresses are never banned anyway.')
             . ($mine !== '' ? ' ' . self::t('Your address now: %s', array($mine)) : '') . '</p>'
             . '<button class="btn btn-primary btn-sm" type="submit">' . self::t('Save') . '</button></form></div>';
         return self::BansStatus($st) . $tiles . $list . '<div class="ph-two">' . $ban . $never . '</div>';
@@ -644,7 +650,8 @@ class module_controller extends ctrl_module
             . '<tr><th>' . self::t('Requests a minute') . '</th><td><input class="form-control" type="number" name="inFloodLimit" min="30" max="100000" value="' . (int) $f['limit'] . '"><div class="ph-muted">' . self::t('From one address, before it is banned. 300 is about five pages a second, more than any person.') . '</div></td></tr>'
             . '<tr><th>' . self::t('Banned for') . '</th><td><select class="form-control" name="inFloodMinutes">' . $opt(10, '10 minutes', $f['minutes']) . $opt(60, 'an hour', $f['minutes']) . $opt(360, '6 hours', $f['minutes']) . $opt(1440, 'a day', $f['minutes']) . $opt(10080, 'a week', $f['minutes']) . '</select></td></tr>'
             . '</tbody></table><button class="btn btn-primary btn-sm" type="submit">' . self::t('Save') . '</button></form>'
-            . ($f['on'] && $st['at'] > 0 ? '<p class="ph-muted">' . self::t('Watching %s website log(s).', array($st['flood_logs'])) . '</p>' : '')
+            . ($f['on'] && $st['at'] > 0 ? '<p class="ph-muted">' . self::t('Watching %s website log(s).', array($st['flood_logs']))
+                . (ph::Win() ? ' ' . self::t('They are read every minute, so an address is banned within about a minute of going over the limit.') : '') . '</p>' : '')
             . (!$mineKept ? '<p class="ph-muted">' . self::t('Your own address (%s) is not on the never-ban list: add it on the Bans tab if you work on the sites heavily from here.', array($mine)) . '</p>' : '')
             . '</div>';
         $slow = '<div class="ph-card"><h3>' . self::t('Slow attacks') . ' ' . ($st['at'] === 0 ? '<span class="ph-pill is-wait">' . self::t('not looked yet') . '</span>' : ($st['reqtimeout'] ? '<span class="ph-pill is-ok">' . self::t('On') . '</span>' : '<span class="ph-pill is-bad">' . self::t('Off') . '</span>')) . '</h3>'
@@ -661,6 +668,11 @@ class module_controller extends ctrl_module
      */
     static function Intro()
     {
+        if (ph::Win()) {
+            return '<div class="ph-card ph-intro"><p>' . self::t('A guard for the websites on this server: ModSecurity sits in Apache and turns away requests that look like attacks (SQL injection, cross-site scripting, scanners, known exploits) before PHP sees them.') . '</p>'
+                . '<p>' . self::t('Start it in Watch only: nothing is blocked, and what would have been is listed at the bottom. Switch to On when the list shows nothing your sites need.') . '</p>'
+                . '<p class="ph-muted">' . self::t('Changes are applied by the daemon on its next run (within a few minutes). Apache is tried with the new settings first; if it does not take them, nothing is changed and the reason is shown here.') . '</p></div>';
+        }
         return '<div class="ph-card ph-intro"><p>' . self::t('Two guards for the websites on this server. ModSecurity sits in Apache and turns away requests that look like attacks (SQL injection, cross-site scripting, scanners, known exploits) before PHP sees them. Snuffleupagus sits inside PHP and stops what an attack does once it gets in (shell commands from uploaded scripts, mail() tricks, ways out of open_basedir).') . '</p>'
             . '<p>' . self::t('Start each in Watch only: nothing is blocked, and what would have been is listed at the bottom. Switch to On when the list shows nothing your sites need.') . '</p>'
             . '<p class="ph-muted">' . self::t('Changes are applied by the daemon on its next run (within a few minutes). Apache and PHP are tried with the new settings first; if they do not start, nothing is changed and the reason is shown here.') . '</p></div>';
@@ -722,6 +734,17 @@ class module_controller extends ctrl_module
             return '<span class="ph-pill is-watch">' . self::t('Watching') . '</span>';
         }
         return '<span class="ph-pill">' . self::t('Off') . '</span>';
+    }
+
+    /**
+     * Windows: why there is no PHP part.
+     *
+     * @return string
+     */
+    static function WinPhpCard()
+    {
+        return '<div class="ph-card"><h3>' . self::t('Snuffleupagus (in PHP)') . ' <span class="ph-pill">' . self::t('Not on Windows') . '</span></h3>'
+            . '<p class="ph-wide">' . self::t('Snuffleupagus is made for PHP on Linux only. On this server each account\'s websites run in a PHP of their own, as that account\'s own Windows account, fenced in to its folder (open_basedir): a script that gets in can not reach the other accounts, the panel or Windows.') . '</p></div>';
     }
 
     /**
@@ -952,7 +975,7 @@ class module_controller extends ctrl_module
         }
         $zsudo = (string) ctrl_options::GetSystemOption('zsudo');
         $rc = 1;
-        if ($zsudo !== '' && is_executable($zsudo) && function_exists('exec')) {
+        if ($zsudo !== '' && (method_exists('sys_versions', 'CanRun') ? sys_versions::CanRun($zsudo) : is_executable($zsudo)) && function_exists('exec')) {
             $out = array();
             exec(escapeshellcmd($zsudo) . ' daemon-run 2>&1', $out, $rc);
         }
