@@ -320,6 +320,29 @@ $o = PpSwitch 'on'
 $en = PpSql "SELECT ac_enabled_in FROM sentora_core.x_accounts WHERE ac_id_pk = $ppId"
 if ($o -notmatch 'on$' -or $en -ne '1') { throw "Payment Plans: the client was not switched on again (said: $o; enabled: $en)" }
 if (-not (PpWait 'payment plans test site')) { throw "Payment Plans: the client switched on again but its site shows: $(PpSite)" }
+# --- quotas: the site's bytes are counted (its own bandwidth log), and an account over its disk or bandwidth quota shows
+# the static page saying so; back under, its site again (the client gets a package of its own for this, then its old one)
+$null = PpSql "INSERT INTO sentora_core.x_packages (pk_name_vc, pk_reseller_fk, pk_enablephp_in, pk_created_ts) VALUES ('QuotaTest$ppId', 1, 1, UNIX_TIMESTAMP()); INSERT INTO sentora_core.x_quotas (qt_package_fk, qt_domains_in, qt_diskspace_bi, qt_bandwidth_bi) VALUES (LAST_INSERT_ID(), 10, 0, 0); UPDATE sentora_core.x_accounts SET ac_package_fk = (SELECT MAX(pk_id_pk) FROM sentora_core.x_packages WHERE pk_name_vc = 'QuotaTest$ppId') WHERE ac_id_pk = $ppId"
+$qPkg = PpSql "SELECT ac_package_fk FROM sentora_core.x_accounts WHERE ac_id_pk = $ppId"
+# (two daemon runs: the core module's counts, the next one's websites follow; up to 6 minutes)
+function QWait($want) { for ($i = 0; $i -lt 120; $i++) { if ($i % 15 -eq 0) { RunDaemonNow }; Start-Sleep 3; if ((PpSite) -match $want) { return $true } }; return $false }
+for ($i = 0; $i -lt 5; $i++) { $null = PpSite }
+$qBw = ''
+for ($i = 0; $i -lt 40 -and $qBw -notmatch '^[1-9]'; $i++) { if ($i % 10 -eq 0) { RunDaemonNow }; Start-Sleep 3; $qBw = PpSql "SELECT bd_transamount_bi FROM sentora_core.x_bandwidth WHERE bd_acc_fk = $ppId AND bd_month_in = DATE_FORMAT(NOW(), '%Y%m')" }
+if ($qBw -notmatch '^[1-9]') { throw "Quotas: the site's bandwidth was not counted (its bandwidth log is there: $(Test-Path "$Root\logs\domains\$cname\$ppDom-bandwidth.log"); figure: '$qBw')" }
+Ok "Quotas: a site's bytes sent are counted for its account ($qBw bytes for 5 requests to $ppDom)"
+[IO.File]::WriteAllBytes("$Root\hostdata\$cname\public_html\pp_site\big.bin", (New-Object byte[] (2 * 1048576)))
+$null = PpSql "UPDATE sentora_core.x_quotas SET qt_diskspace_bi = 1048576 WHERE qt_package_fk = $qPkg"
+if (-not (QWait 'disk limit has been exceeded')) { throw "Quotas: the client over its 1 MB disk quota still gets its site: $(PpSite) (disk figure: $(PpSql "SELECT bd_diskamount_bi FROM sentora_core.x_bandwidth WHERE bd_acc_fk = $ppId AND bd_month_in = DATE_FORMAT(NOW(), '%Y%m')"))" }
+Remove-Item "$Root\hostdata\$cname\public_html\pp_site\big.bin" -Force
+if (-not (QWait 'payment plans test site')) { throw "Quotas: the client back under its disk quota still shows the quota page: $(PpSite)" }
+Ok "Quotas: an account over its disk quota (2 MB in a 1 MB package) shows the disk quota page on its site; back under, its site"
+$null = PpSql "UPDATE sentora_core.x_quotas SET qt_bandwidth_bi = 1 WHERE qt_package_fk = $qPkg"
+if (-not (QWait "bandwidth has been exceeded")) { throw "Quotas: the client over its bandwidth quota still gets its site: $(PpSite)" }
+$null = PpSql "UPDATE sentora_core.x_quotas SET qt_bandwidth_bi = 0 WHERE qt_package_fk = $qPkg"
+if (-not (QWait 'payment plans test site')) { throw "Quotas: the client with no bandwidth limit again still shows the quota page: $(PpSite)" }
+$null = PpSql "UPDATE sentora_core.x_accounts SET ac_package_fk = $pkg WHERE ac_id_pk = $ppId; UPDATE sentora_core.x_packages SET pk_deleted_ts = UNIX_TIMESTAMP() WHERE pk_id_pk = $qPkg"
+Ok "Quotas: an account over its bandwidth quota shows the bandwidth quota page; with no limit again, its site"
 $null = PpSql "UPDATE sentora_core.x_settings SET so_value_tx = '$ppAllow' WHERE so_name_vc = 'apache_allow_disabled'; UPDATE sentora_core.x_vhosts SET vh_deleted_ts = UNIX_TIMESTAMP() WHERE vh_name_vc = '$ppDom'; UPDATE sentora_core.x_settings SET so_value_tx = 'true' WHERE so_name_vc = 'apache_changed'"
 Remove-Item $ppPhp -Force
 Ok "Payment Plans: an unpaid client ($cname) switched off shows the switched-off page on its site (Allow Disabled off); switched on, its site is back"
@@ -1460,6 +1483,12 @@ if (Get-Service Stalwart -ErrorAction SilentlyContinue) {
     for ($i = 0; $i -lt 30 -and -not $ok; $i++) { Start-Sleep 3; try { $ok = (ImapHas $addr $mpw $sl) -and (ImapHas 'alice@example.test' 'Alice-Pass-1234' $sl) } catch { $ok = $false } }
     if (-not $ok) { throw "Mail: a message to the list $lst@$dom did not reach both members (daemon log: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Mail' | Select-Object -Last 4) -join ' / '))" }
     Ok "Mail: a distribution list made on its page ($lst@$dom) delivers to both its members"
+    # (the mail in the mailboxes counts toward the account's disk usage: Stalwart's figure per mailbox, Quota/get)
+    MailRun
+    $mu = ''
+    for ($i = 0; $i -lt 60 -and $mu -notmatch 'zadmin.*mail [1-9]'; $i++) { Start-Sleep 3; $mu = (Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'Disk usage for user "zadmin"|Mail sizes' | Select-Object -Last 2) -join ' / ' }
+    if ($mu -notmatch 'zadmin.*mail [1-9]') { throw "Quotas: the mail in zadmin's mailboxes is not counted in its disk usage ($mu)" }
+    Ok "Quotas: the mail in an account's mailboxes counts toward its disk usage ($mu)"
     # forwarders: to alice@example.test with a copy kept (a Sieve script on the mailbox), then also to
     # bob@example.test (two addresses go through a list of the panel's: Stalwart redirects once per script)
     $p = Page '/?module=forwarders' $null
