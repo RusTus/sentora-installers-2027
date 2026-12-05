@@ -532,9 +532,14 @@ $null = WhPage 'bans' 'Ban' @{ inBanIp = '203.0.113.77'; inBanHours = '1'; inBan
 for ($i = 0; $i -lt 30 -and (BanRule) -notcontains '203.0.113.77'; $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
 $rule = @(Get-NetFirewallRule -DisplayName 'Sentora Web Hardening bans' -ErrorAction SilentlyContinue)
 if ((BanRule) -notcontains '203.0.113.77' -or $rule[0].Action -ne 'Block' -or $rule[0].Direction -ne 'Inbound' -or $rule[0].Enabled -ne 'True') { throw "Web Hardening: the ban by hand is not a block rule in Windows Firewall ($((BanRule) -join ', ')) ($(WhDaemonLog))" }
-$c = (Page '/?module=php_hardening&tab=bans' $null).Content
-# (the add-on's own part: the module's description above it names fail2ban for Linux panels)
-$i = $c.IndexOf('ph-pagetabs'); $c = if ($i -ge 0) { $c.Substring($i) } else { '' }
+# (the add-on's own part: the module's description above it names fail2ban for Linux panels; the daemon writes the
+# rule first and the page's list when its run ends, a moment later)
+for ($k = 0; $k -lt 10; $k++) {
+    if ($k) { Start-Sleep 3 }
+    $c = (Page '/?module=php_hardening&tab=bans' $null).Content
+    $i = $c.IndexOf('ph-pagetabs'); $c = if ($i -ge 0) { $c.Substring($i) } else { '' }
+    if ($c -match '203\.0\.113\.77') { break }
+}
 if ($c -notmatch '203\.0\.113\.77' -or $c -notmatch 'Windows Firewall (on|off)' -or $c -match 'fail2ban') {
     $tx = ($c -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ')
     throw "Web Hardening: the Bans page does not show the ban the Windows way (address shown: $($c -match '203\.0\.113\.77'); Windows Firewall shown: $($c -match 'Windows Firewall (on|off)'); fail2ban named: $($c -match 'fail2ban')): $($tx.Substring(0, [Math]::Min(500, $tx.Length)))"
