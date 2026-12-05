@@ -988,3 +988,4 @@ Ubuntu's updates cover PHP 8.5, Apache, MySQL, Postfix, Dovecot, BIND, ProFTPD, 
 - Windows test: after a ClamAV settings change, the test waits for the daemon's restart of ClamAV (a new process) before asking it to answer; the old ClamAV still answered just before it was stopped.
 - Windows test: reading the bans rule in Windows Firewall takes a moment when the daemon is replacing it (the read is tried again, not counted as a failure).
 - Elk node: `sentora-elk-node aruba-api` takes more than one controller (run once for each; `aruba-api off ADDRESS` stops one): each controller with its own access points is read on its own every 5 minutes, and one that does not answer does not stop the others.
+- Elk node: an update writes the viewers' role again with every source's logs (a view-only login made before Aruba or vSphere came saw "field not found" on their dashboards); `sentora-elk-node viewer list` does the same by hand.

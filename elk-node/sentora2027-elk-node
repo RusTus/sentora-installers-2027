@@ -926,6 +926,11 @@ if [ ! -s "$CONF/panel-from" ]; then
 fi
 [ -s "$CONF/kibana-from" ] || echo any > "$CONF/kibana-from"
 out=$(/usr/local/sbin/sentora-elk-node firewall 2>&1) && note "$out" || echo "WARNING: $out"
+# view-only logins made before a new source came: their role is written again with today's list of logs (else a
+# viewer's dashboards for that source say "field not found")
+if esapi GET /_security/role/sentora_viewer 2> /dev/null | grep -q '"sentora_viewer"'; then
+    /usr/local/sbin/sentora-elk-node viewer list > /dev/null 2>&1 && note "The viewers' role reads every source's logs." || echo "WARNING: the viewers' role was not brought up to date (sentora-elk-node viewer list does it)"
+fi
 if command -v aa-status > /dev/null 2>&1 && aa-status --enabled 2> /dev/null; then note "AppArmor is on: nothing was widened."; fi
 # SELinux (enforcing stays enforcing): rsyslog takes the FortiGate, Veeam and Aruba on 6516/6517/6519 (Aruba also UDP
 # 6519) and hands each line to Logstash on 127.0.0.1:5516/5517/5520; those ports are labelled as syslog ports, nothing
