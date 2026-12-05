@@ -1781,9 +1781,15 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
         if (-not $ok) { throw "File scanning: the EICAR test file was not moved to the quarantine (scan log: $fsLog)" }
         if ($fsLog -match 'outside-eicar') { throw "File scanning: it followed a junction out of the account: $fsLog" }
         if (-not (Test-Path "$outside\outside-eicar-$n.txt")) { throw 'File scanning: the file outside the account (behind a junction) was touched' }
-        $st = Get-Content "$Root\data\sentora\filescan.json" -Raw | ConvertFrom-Json
-        $f = $st.findings | Where-Object { $_.path -like "*eicar-$n.txt" -and $_.status -eq 'quarantined' } | Select-Object -First 1
-        if (-not $f) { throw "File scanning: the finding is not in its results: $(($st | ConvertTo-Json -Depth 4 -Compress).Substring(0, 400))" }
+        # (the file is moved first, the results written when the scan ends: a moment later)
+        $f = $null; $stJson = ''
+        for ($i = 0; $i -lt 20 -and -not $f; $i++) {
+            if ($i) { Start-Sleep 3 }
+            $st = Get-Content "$Root\data\sentora\filescan.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+            $stJson = [string]($st | ConvertTo-Json -Depth 4 -Compress)
+            $f = $st.findings | Where-Object { $_.path -like "*eicar-$n.txt" -and $_.status -eq 'quarantined' } | Select-Object -First 1
+        }
+        if (-not $f) { throw "File scanning: the finding is not in its results: $($stJson.Substring(0, [Math]::Min(400, $stJson.Length))) (scan log: $fsLog)" }
         $acl = (Get-Acl "$Root\data\quarantine\$($f.id)").Access | ForEach-Object { "$($_.IdentityReference)" }
         if ($acl -match 'Apache2|SentoraPHP|Users') { throw "File scanning: the quarantined file is readable by others: $($acl -join ', ')" }
         Ok "File scanning: Scan now found the EICAR test file ($($f.sig)), moved it to the quarantine (Administrators and SYSTEM only), did not follow a junction out of the account"
