@@ -96,7 +96,8 @@ class ph_modsec
     {
         $out = array();
         $panel = strtolower(trim((string) ctrl_options::GetSystemOption('sentora_domain')));
-        if (self::IsDomain($panel)) {
+        // (a Windows panel's address is often the computer's own name, one word without a dot)
+        if (self::IsDomain($panel) || preg_match('/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/', $panel)) {
             $out[] = $panel;
         }
         if (class_exists('ctrl_branding') && method_exists('ctrl_branding', 'Addresses')) {

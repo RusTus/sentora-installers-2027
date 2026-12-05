@@ -427,6 +427,11 @@ check(preg_match($iprx, '172.16.1.250') && preg_match($iprx, '[fe80::1]') && pre
     '(the IP rule matches addresses only, never a site\'s name)', $iprx);
 eval('class ctrl_branding { static function Addresses() { return array(array(\'host\' => \'panel.reseller.example\'), array(\'host\' => \'bad name\')); } }');
 check(ph_modsec::PanelHosts() === array('panel.example', 'panel.reseller.example'), 'resellers\' panel addresses (Branding) are the panel too; nonsense left out', json_encode(ph_modsec::PanelHosts()));
+putenv('PH_OPTS={"sentora_domain":"WIN-SRV01"}');
+check(ph_modsec::PanelHosts() === array('win-srv01', 'panel.reseller.example'), 'a panel at the computer\'s own name (one word, as on Windows) is the panel too', json_encode(ph_modsec::PanelHosts()));
+putenv('PH_OPTS={"sentora_domain":"-bad name"}');
+check(ph_modsec::PanelHosts() === array('panel.reseller.example'), '(but no nonsense)', json_encode(ph_modsec::PanelHosts()));
+putenv('PH_OPTS');
 check(strpos($c, 'SecRule SERVER_NAME "@rx ^(?:www\\.)?(?:bob\\.example)$" "id:99101,phase:1,pass,t:none,t:lowercase,nolog,ctl:ruleEngine=Off"') !== false, 'the chosen domains: left alone (with or without www.)', $c);
 check(strpos(ph_modsec::Conf('on', 1, 5, array(), array()), 'ruleEngine=Off') === false, 'no domains chosen: nothing is left alone');
 check(strpos($c, 'SecRuleRemoveById 942100 920350') !== false, 'rules switched off');

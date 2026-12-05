@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <module>
     <name>Web Hardening</name>
-    <version>108</version>
+    <version>109</version>
     <windows>yes</windows>
     <defaultcat>Server Admin</defaultcat>
     <desc>ModSecurity (Apache's web application firewall, with the OWASP rules) and Snuffleupagus (inside PHP, the successor of Suhosin): each off, watch only or on, with what they caught. Bans: who fail2ban has banned and why, unban, ban an address by hand, addresses never banned. Flood protection: an address sending too many requests is banned at the firewall. On Windows: ModSecurity, and bans and flood protection in Windows Firewall.</desc>
