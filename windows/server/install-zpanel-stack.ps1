@@ -2226,8 +2226,9 @@ switch ($Do) {
             $settings['ftp_env'] = "$fwdRoot/configs/sftpgo/env.d/sftpgo.env"; $settings['ftp_passive_ports'] = '50000-50100'
             # the services' names (Server Monitor, its alerts)
             $settings['db_service'] = $MySQLService; $settings['mail_service'] = $MailService; $settings['clamd_service'] = $ClamService; $settings['freshclam_service'] = $FreshService
-            # mail: Stalwart's API on this server, and its administrator (read by the daemon only)
-            $settings['mail_api'] = 'https://127.0.0.1:8443'; $settings['mail_admin'] = "$fwdRoot/configs/stalwart/admin.txt"
+            # mail: Stalwart's API on this server, and its administrator (read by the daemon only); its program (the restore
+            # opens a backup's copy of the store with it)
+            $settings['mail_api'] = 'https://127.0.0.1:8443'; $settings['mail_admin'] = "$fwdRoot/configs/stalwart/admin.txt"; $settings['mail_exe'] = "$fwdRoot/bin/stalwart/stalwart.exe"
             # SpamAV Admin: ClamAV's files and programs, and the virus check's options file (its daemon writes them)
             $clamFwd = "$fwdRoot/bin/clamav"
             $settings['clamd_conf'] = "$clamFwd/clamd.conf"; $settings['freshclam_conf'] = "$clamFwd/freshclam.conf"; $settings['clamd_exe'] = "$clamFwd/clamd.exe"

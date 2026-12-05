@@ -1314,7 +1314,7 @@ $accR = @($snapR.accounts) | Where-Object { $_.username -eq 'zadmin' } | Select-
 if (-not $accR -or @($accR.databases) -notcontains $rdb) { throw "Restore: Read the backups did not list the night with zadmin and $rdb ($(Get-Content $catFile -Raw -ErrorAction SilentlyContinue))" }
 Ok "Restore: Read the backups lists the night $($snapR.date) of $($snapR.server) with zadmin and its database"
 $c = (Page "/?module=backup_admin&snap=$($snapR.server)/$($snapR.date)" $null).Content
-if ($c -notmatch 'Restore this account' -or $c -match 'name="inPart_mail"|action=RestoreFull') { throw 'Restore: the snapshot is not shown the Windows way (one account, no mailboxes, no whole panel)' }
+if ($c -notmatch 'Restore this account' -or $c -notmatch 'action=RestoreFull') { throw 'Restore: the snapshot does not offer one account and the whole panel' }
 $p = Page "/?module=backup_admin&action=RestoreAccount&snap=$($snapR.server)/$($snapR.date)" @{ csfr_token = (Token $c); inServer = $snapR.server; inDate = $snapR.date; inAccount = 'zadmin'; inPart_files = '1'; inPart_databases = '1' }
 $rs = $null
 for ($i = 0; $i -lt 60; $i++) { Start-Sleep 3; try { $rs = Get-Content $rsFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $rs = $null }; if ($rs -and -not $rs.running -and [int64]$rs.finished -ge $t1) { break } }
@@ -1845,6 +1845,83 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
     for ($i = 0; $i -lt 4 -and $at -ne 'Junk Mail'; $i++) { $at = SpamLands 'spammer@outside.example' $true; if ($at -ne 'Junk Mail') { MailRun; Start-Sleep 10 } }
     if ($at -ne 'Junk Mail') { throw "SpamAV Admin: back at the default, spam went to $at" }
     Ok "SpamAV Admin: where spam goes (the inbox) for a mailbox whose owner chose nothing, and back to Junk Mail at the default"
+
+    # --- Restore of mail: a message in a panel mailbox, a copy (Back up now), the message deleted; Restore this account with
+    # its mailboxes puts it back once (the backup's store opened by a Stalwart of its own in recovery mode, on 127.0.0.1)
+    function ImapSubjects($user, $pass, $subject, [switch]$Delete) {
+        $c = New-Object Net.Sockets.TcpClient('127.0.0.1', 993)
+        try {
+            $ssl = New-Object Net.Security.SslStream($c.GetStream(), $false, ([Net.Security.RemoteCertificateValidationCallback] { $true }))
+            $ssl.AuthenticateAsClient('localhost')
+            $rd = New-Object IO.StreamReader($ssl); $wr = New-Object IO.StreamWriter($ssl); $wr.NewLine = "`r`n"; $wr.AutoFlush = $true
+            $null = $rd.ReadLine(); $script:n3 = 0
+            function Cmd3($line) { $script:n3++; $tag = "u$script:n3"; $wr.WriteLine("$tag $line"); $all = @(); do { $l = $rd.ReadLine(); $all += $l } while ($l -and $l -notmatch "^$tag "); return ,$all }
+            $null = Cmd3 ('LOGIN "' + $user + '" "' + $pass + '"')
+            $null = Cmd3 'SELECT INBOX'
+            $ids = @(((Cmd3 ('SEARCH SUBJECT "' + $subject + '"')) | Where-Object { $_ -match '^\* SEARCH' }) -replace '^\* SEARCH\s*', '' -split '\s+' | Where-Object { $_ })
+            if ($Delete -and $ids) { $null = Cmd3 ('STORE ' + ($ids -join ',') + ' +FLAGS (\Deleted)'); $null = Cmd3 'EXPUNGE' }
+            return $ids.Count
+        } finally { $c.Close() }
+    }
+    $rsubj = "Restore-me-$n"
+    MailTo $saddr $rsubj
+    $k = 0
+    for ($i = 0; $i -lt 30 -and $k -lt 1; $i++) { Start-Sleep 2; $k = ImapSubjects $saddr $spw $rsubj }
+    if ($k -lt 1) { throw "Restore of mail: the test message did not arrive in $saddr" }
+    $t2 = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $p = Page '/?module=backup_admin' $null
+    $p = Page '/?module=backup_admin&action=OffsiteNow' @{ csfr_token = (Token $p.Content) }
+    $st = $null
+    for ($i = 0; $i -lt 100; $i++) { Start-Sleep 3; $st = ObState; if ($st -and [int64]$st.last_run -ge $t2) { break } }
+    if (-not ($st -and $st.result -eq 'ok' -and [int64]$st.last_run -ge $t2)) { throw "Restore of mail: Back up now did not make the copy (state: $($st | ConvertTo-Json -Compress))" }
+    $null = ImapSubjects $saddr $spw $rsubj -Delete
+    if ((ImapSubjects $saddr $spw $rsubj) -ne 0) { throw 'Restore of mail: the test message could not be deleted' }
+    $t3 = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $p = Page '/?module=backup_admin' $null
+    $p = Page '/?module=backup_admin&action=RestoreList' @{ csfr_token = (Token $p.Content) }
+    $cat = $null
+    for ($i = 0; $i -lt 40; $i++) { Start-Sleep 3; try { $cat = Get-Content $catFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $cat = $null }; if ($cat -and [int64]$cat.time -ge $t3) { break } }
+    $snapM = @($cat.snapshots) | Where-Object { $_.server -eq $env:COMPUTERNAME } | Select-Object -First 1
+    $accM = @($snapM.accounts) | Where-Object { $_.username -eq 'zadmin' } | Select-Object -First 1
+    if (-not $snapM -or -not $snapM.mail -or [int]$accM.mailboxes -lt 1) { throw "Restore of mail: the night is not listed with its mailboxes ($(Get-Content $catFile -Raw -ErrorAction SilentlyContinue))" }
+    $c = (Page "/?module=backup_admin&snap=$($snapM.server)/$($snapM.date)" $null).Content
+    if ($c -notmatch 'name="inPart_mail" value="1" checked' -or $c -notmatch 'action=RestoreFull') { throw 'Restore of mail: the snapshot page offers no mailboxes or no whole-panel restore' }
+    $p = Page "/?module=backup_admin&action=RestoreAccount&snap=$($snapM.server)/$($snapM.date)" @{ csfr_token = (Token $c); inServer = $snapM.server; inDate = $snapM.date; inAccount = 'zadmin'; inPart_mail = '1' }
+    $rs = $null
+    for ($i = 0; $i -lt 100; $i++) { Start-Sleep 3; try { $rs = Get-Content $rsFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $rs = $null }; if ($rs -and -not $rs.running -and [int64]$rs.finished -ge $t3) { break } }
+    $k = ImapSubjects $saddr $spw $rsubj
+    $rlog = "log: $((Get-Content "$Root\logs\panel\panel-restore.log" -Tail 8 -ErrorAction SilentlyContinue) -join ' / '); Stalwart's copy: $((Get-Content "$Root\logs\panel\panel-restore-mail.log" -Tail 5 -ErrorAction SilentlyContinue) -join ' / ')"
+    if (-not $rs -or $rs.result -ne 'ok' -or $k -ne 1) { throw "Restore of mail: the message was not put back once (found $k; state: $($rs | ConvertTo-Json -Compress); $rlog)" }
+    if (Test-Path "$Root\data\restore-mail") { throw 'Restore of mail: the copy of the mail store was not removed' }
+    if (Get-CimInstance Win32_Process -Filter "Name='stalwart.exe'" | Where-Object { $_.CommandLine -match 'restore-mail' }) { throw 'Restore of mail: the copy''s Stalwart still runs' }
+    Ok "Restore of mail: Restore this account put the deleted message back in $saddr, once ($($rs.message))"
+
+    # --- Restore the whole panel, from that same night: what changed since goes back (zadmin's e-mail address), the
+    # mailbox and the websites still work, this server's off-server settings are kept, what it had is saved first
+    $env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
+    $mailWas = (& $my --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT ac_email_vc FROM sentora_core.x_accounts WHERE ac_user_vc='zadmin'") -join ''
+    & $my --protocol=TCP -h 127.0.0.1 -u root -e "UPDATE sentora_core.x_accounts SET ac_email_vc='after-the-backup@example.test' WHERE ac_user_vc='zadmin'"
+    Remove-Item Env:\MYSQL_PWD
+    $t4 = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $c = (Page "/?module=backup_admin&snap=$($snapM.server)/$($snapM.date)" $null).Content
+    $p = Page "/?module=backup_admin&action=RestoreFull&snap=$($snapM.server)/$($snapM.date)" @{ csfr_token = (Token $c); inServer = $snapM.server; inDate = $snapM.date; inConfirm = 'RESTORE' }
+    $rs = $null
+    for ($i = 0; $i -lt 200; $i++) { Start-Sleep 3; try { $rs = Get-Content $rsFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $rs = $null }; if ($rs -and -not $rs.running -and [int64]$rs.finished -ge $t4) { break } }
+    $rlog = "log: $((Get-Content "$Root\logs\panel\panel-restore.log" -Tail 12 -ErrorAction SilentlyContinue) -join ' / ')"
+    if (-not $rs -or $rs.result -ne 'ok') { throw "Restore the whole panel: it did not finish well (state: $($rs | ConvertTo-Json -Compress); $rlog)" }
+    $env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
+    $mailNow = (& $my --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT ac_email_vc FROM sentora_core.x_accounts WHERE ac_user_vc='zadmin'") -join ''
+    $pathNow = (& $my --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc='offsite_path'") -join ''
+    Remove-Item Env:\MYSQL_PWD
+    if ($mailNow -ne $mailWas) { throw "Restore the whole panel: zadmin's e-mail address is $mailNow, not $mailWas as at the backup" }
+    if ($pathNow -ne $ob) { throw "Restore the whole panel: the off-server folder is $pathNow, not this server's $ob" }
+    if (-not (ImapLogin $saddr $spw) -or (ImapSubjects $saddr $spw $rsubj) -ne 1) { throw 'Restore the whole panel: the mailbox does not log in, or its mail is not there once' }
+    $full = Get-ChildItem "$Root\data\before-restore" -Directory | Where-Object Name -like 'full-*' | Sort-Object Name | Select-Object -Last 1
+    if (-not $full -or -not (Test-Path "$($full.FullName)\databases\sentora_core.sql") -or -not (Test-Path "$($full.FullName)\configs\mysql")) { throw "Restore the whole panel: what the server had was not saved first ($($full.FullName))" }
+    if (Test-Path "$($full.FullName)\keep.json") { throw 'Restore the whole panel: the file with the off-server password was left behind' }
+    $c = (Page '/?module=backup_admin' $null).Content
+    if ($c -match 'Fatal error|Uncaught' -or $c -notmatch 'data-tab="restore"') { throw 'Restore the whole panel: the panel does not work after it' }
+    Ok "Restore the whole panel: from $($snapM.date), what changed since went back, the mailbox and the panel work, this server's off-server folder was kept, what it had is saved in $($full.Name)"
     if (Get-Service ClamAV -ErrorAction SilentlyContinue) {
         $clam = @{ clam_enabled = '1'; clam_on_fail = 'Defer'; clam_max_file_size = '30'; clam_max_scan_size = '200'; clam_max_recursion = '17'; clam_max_files = '10000'
                    clam_scan_archive = '1'; clam_scan_pdf = '1'; clam_scan_ole2 = '1'; clam_block_macros = '1'; clam_scan_html = '1'; clam_phishing_sigs = '1'
@@ -1914,7 +1991,7 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
 # the pages changed for Windows, saved for a look with the panel's stylesheets (uploaded with the logs)
 $pages = Join-Path $Root 'logs\pages'
 New-Item -ItemType Directory -Path $pages -Force | Out-Null
-foreach ($pg in @(@('spamav', '/?module=spamav'), @('spamav-admin', '/?module=spamav_admin'), @('php-versions', '/?module=php_versions'), @('mail-admin', '/?module=mail_admin'))) {
+foreach ($pg in @(@('spamav', '/?module=spamav'), @('spamav-admin', '/?module=spamav_admin'), @('php-versions', '/?module=php_versions'), @('mail-admin', '/?module=mail_admin'), @('backup-restore', $(if ($snapM) { "/?module=backup_admin&snap=$($snapM.server)/$($snapM.date)" } else { '/?module=backup_admin' })))) {
     try { [IO.File]::WriteAllText((Join-Path $pages "$($pg[0]).html"), (Page $pg[1] $null).Content) } catch { Write-Host "   (could not save the page $($pg[1]): $_)" }
 }
 if ($phpFail) { throw $phpFail }
