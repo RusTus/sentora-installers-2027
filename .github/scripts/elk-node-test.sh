@@ -289,9 +289,15 @@ n=$(waitcnt 'logs-aruba-*' '{"query":{"match_all":{}}}' 18)
 in_box "sentora-elk-node aruba $GW udp" > "$OUT/aruba-udp.txt" 2>&1 && grep -q "UDP port 6519" "$OUT/aruba-udp.txt" && ok "a device that can not do TLS: UDP, from its address only" || bad "aruba udp: $(tail -3 "$OUT/aruba-udp.txt")"
 for _ in $(seq 1 30); do in_box 'ss -lun | grep -q ":6519 "' && break; sleep 2; done
 fw_has 6519 "$GW" udp && ! fw_has 6519 "$GW" && ok "its firewall rule is UDP now (and the TLS one gone)" || bad "6519/udp rule for $GW: $(in_box 'ufw status 2> /dev/null | grep 6519; firewall-cmd --list-rich-rules 2> /dev/null | grep 6519')"
-python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b"<190>Dec  5 10:30:00 SW-OLD-3 00076 ports: port 7 is now off-line", (sys.argv[1], 6519))' "$IP"
-n=$(waitcnt 'logs-aruba-*' '{"query":{"term":{"observer.name":"SW-OLD-3"}}}' 1)
-[ "$n" = 1 ] && ok "a line over UDP arrived" || bad "the UDP line did not arrive ($(in_box 'journalctl -u rsyslog -n 5 --no-pager' | tail -3))"
+# (UDP has no answer: a packet sent while the firewall or rsyslog is still taking the change is simply lost, so the
+# line is sent every 3 seconds, as a device keeps sending, until one is stored)
+n=0
+for _ in $(seq 1 30); do
+    python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b"<190>Dec  5 10:30:00 SW-OLD-3 00076 ports: port 7 is now off-line", (sys.argv[1], 6519))' "$IP"
+    sleep 3
+    n=$(cnt 'logs-aruba-*' '{"query":{"term":{"observer.name":"SW-OLD-3"}}}'); [ "${n:-0}" -ge 1 ] && break
+done
+[ "${n:-0}" -ge 1 ] && ok "a line over UDP arrived" || bad "the UDP line did not arrive ($(in_box 'ss -lun | grep 6519; firewall-cmd --list-rich-rules 2> /dev/null | grep 6519; ufw status 2> /dev/null | grep 6519; journalctl -u rsyslog -n 5 --no-pager' | tail -8))"
 # Active Directory: a domain controller's Winlogbeat on 6518 (TLS both ways); Filebeat stands in for it (the same protocol)
 in_box "sentora-elk-node windows $GW" > "$OUT/windows-on.txt" 2>&1 && grep -q "sentora-dc-$GW.ps1" "$OUT/windows-on.txt" && ok "sentora-elk-node windows: switched on, with the setup script" || bad "windows on: $(tail -5 "$OUT/windows-on.txt")"
 in_box "stat -c %a /root/sentora-dc-$GW.ps1" | grep -qx 600 && in_box "grep -q 'BEGIN PRIVATE KEY' /root/sentora-dc-$GW.ps1 && grep -q ':6518' /root/sentora-dc-$GW.ps1" \
