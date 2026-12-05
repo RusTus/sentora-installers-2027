@@ -1292,7 +1292,7 @@ $st = Get-Content "$Root\data\sentora\logforward\status.json" -Raw | ConvertFrom
 $stD = @($st.dest.PSObject.Properties | ForEach-Object { $_.Value })
 if (-not $stD -or $stD[0].state -ne 'on') { throw "Log Forwarder: the page's state does not say forwarding: $($st.dest | ConvertTo-Json -Compress)" }
 $c = (Page '/?module=log_forwarder' $null).Content
-if ($c -match 'Fatal error|Uncaught|Warning:|rsyslog') { throw 'Log Forwarder: its page shows an error or names rsyslog on Windows' }
+if ($c -match '.{0,120}(Fatal error|Uncaught|Warning:|rsyslog).{0,120}') { throw "Log Forwarder: its page shows an error or names rsyslog on Windows: $($Matches[0] -replace '<[^>]+>', ' ')" }
 New-Item -ItemType Directory -Path "$Root\logs\pages" -Force | Out-Null
 [IO.File]::WriteAllText("$Root\logs\pages\log-forwarder.html", $c)
 Ok "Log Forwarder: installed from this branch's add-ons; a destination with its own CA; the task (SYSTEM) sent the website's new lines as RFC 5424 syslog over TLS; queues and the Elk key closed to Apache; the panel's Elk certificate made"
