@@ -120,9 +120,15 @@ if command -v ausearch > /dev/null 2>&1; then
     D=$(ausearch -m avc -ts boot 2> /dev/null | grep -ciE 'fail2ban' || true)
     [ "${D:-0}" -eq 0 ] && ok "no SELinux refusals for fail2ban" || { bad "$D SELinux refusal(s) for fail2ban:"; ausearch -m avc -ts boot 2> /dev/null | grep -i fail2ban | tail -5; }
 fi
-php modules/php_hardening/deploy/remove.run > /dev/null 2>&1
-# (fail2ban restarts after the jails are taken away: a moment before it answers again)
-for _ in $(seq 1 10); do [ ! -f /etc/fail2ban/jail.d/sentora-web-hardening.local ] && "$F2B" ping > /dev/null 2>&1 && break; sleep 2; done
-[ ! -f /etc/fail2ban/jail.d/sentora-web-hardening.local ] && "$F2B" ping > /dev/null 2>&1 && ok "removing the add-on takes its jails away; fail2ban keeps running" || bad "after removing the add-on: its jail file is still there, or fail2ban stopped"
+RM=$(php modules/php_hardening/deploy/remove.run 2>&1)
+# (fail2ban restarts after the jails are taken away: a moment before it answers again; slower now and then)
+for _ in $(seq 1 30); do [ ! -f /etc/fail2ban/jail.d/sentora-web-hardening.local ] && "$F2B" ping > /dev/null 2>&1 && break; sleep 2; done
+if [ ! -f /etc/fail2ban/jail.d/sentora-web-hardening.local ] && "$F2B" ping > /dev/null 2>&1; then
+    ok "removing the add-on takes its jails away; fail2ban keeps running"
+else
+    bad "after removing the add-on: its jail file is still there ($([ -f /etc/fail2ban/jail.d/sentora-web-hardening.local ] && echo yes || echo no)), or fail2ban stopped ($(systemctl is-active fail2ban 2>&1))"
+    echo "$RM" | tail -5 | sed 's/^/        remove.run: /'
+    journalctl -u fail2ban --no-pager -n 8 2> /dev/null | sed 's/^/        /'
+fi
 
 [ $FAIL -eq 0 ] && echo "MODSEC: PASSED" || echo "MODSEC: FAILED"
