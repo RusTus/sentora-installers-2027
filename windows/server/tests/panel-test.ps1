@@ -1702,6 +1702,9 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
     }
     # --- SpamAV Admin: ClamAV's settings go into clamd.conf (ClamAV restarts and answers again), the spam scores into
     # Stalwart's spam filter; no SpamAssassin; the file scanning tab
+    # ClamAV restarted by the daemon: wait for a new process (the old one still answers until it is stopped), then its answer
+    function ClamPid { (Get-CimInstance Win32_Service -Filter "Name='ClamAV'" -ErrorAction SilentlyContinue).ProcessId }
+    function ClamBack($was) { for ($i = 0; $i -lt 60 -and (ClamPid) -eq $was; $i++) { Start-Sleep 3 }; for ($i = 0; $i -lt 100 -and -not (ClamUp); $i++) { Start-Sleep 3 }; return (ClamUp) }
     function ClamUp { try { $c = New-Object Net.Sockets.TcpClient('127.0.0.1', 3310); $st = $c.GetStream(); $b = [Text.Encoding]::ASCII.GetBytes("zPING`0"); $st.Write($b, 0, $b.Length); $buf = New-Object byte[] 16; $k = $st.Read($buf, 0, 16); $c.Close(); return ([Text.Encoding]::ASCII.GetString($buf, 0, $k) -match 'PONG') } catch { return $false } }
     function SaSave($section, $vals) {
         $p = Page '/?module=spamav_admin' $null
@@ -1749,24 +1752,23 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
         $clam = @{ clam_enabled = '1'; clam_on_fail = 'Defer'; clam_max_file_size = '30'; clam_max_scan_size = '200'; clam_max_recursion = '17'; clam_max_files = '10000'
                    clam_scan_archive = '1'; clam_scan_pdf = '1'; clam_scan_ole2 = '1'; clam_block_macros = '1'; clam_scan_html = '1'; clam_phishing_sigs = '1'
                    clam_phishing_urls = '1'; clam_heuristic = '1'; clam_db_checks = '12'; clam_threads = '8' }
+        $pid0 = ClamPid
         SaSave 'clamav' $clam
         $cc = "$Root\bin\clamav\clamd.conf"
         $ok = $false
         for ($i = 0; $i -lt 40 -and -not $ok; $i++) { Start-Sleep 3; $t = Get-Content $cc -Raw; $ok = ($t -match '(?m)^MaxFileSize 30M') -and ($t -match '(?m)^OLE2BlockMacros yes') }
         if (-not $ok) { throw "SpamAV: clamd.conf did not get the settings (log: $((Get-Content "$Root\logs\panel\daemon-panel-run.log" -ErrorAction SilentlyContinue | Select-String 'SpamAV' | Select-Object -Last 4) -join ' / '))" }
-        $ok = $false
-        for ($i = 0; $i -lt 100 -and -not $ok; $i++) { Start-Sleep 3; $ok = ClamUp }
-        if (-not $ok) { throw 'SpamAV: ClamAV does not answer again after its settings changed' }
+        if (-not (ClamBack $pid0)) { throw 'SpamAV: ClamAV does not answer again after its settings changed' }
         Ok 'SpamAV Admin: ClamAV''s settings are in clamd.conf (largest file 30 MB, Office macros blocked) and ClamAV answers again'
         $o = (Page '/?module=spamav_admin' $null).Content
         if ($o -notmatch 'sa-pill on') { throw 'SpamAV: the Overview does not say the scanners work' }
         Ok 'SpamAV Admin: the Overview shows ClamAV and the spam filter working'
         $clam['clam_max_file_size'] = '64'; $clam.Remove('clam_block_macros')
+        $pid0 = ClamPid
         SaSave 'clamav' $clam
         $ok = $false
         for ($i = 0; $i -lt 40 -and -not $ok; $i++) { Start-Sleep 3; $ok = (Get-Content $cc -Raw) -match '(?m)^MaxFileSize 64M' }
-        for ($i = 0; $i -lt 100 -and -not (ClamUp); $i++) { Start-Sleep 3 }
-        if (-not (ClamUp)) { throw 'SpamAV: ClamAV does not answer after its settings went back' }
+        if (-not (ClamBack $pid0)) { throw 'SpamAV: ClamAV does not answer after its settings went back' }
         # --- File scanning: Scan now finds the EICAR test file in a website and moves it to the quarantine (Administrators
         # and SYSTEM only); a copy behind a junction that leads out of the account is not followed; Put back restores it
         $site = "$Root\hostdata\zadmin\public_html"
