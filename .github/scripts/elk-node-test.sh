@@ -290,9 +290,10 @@ in_box "sentora-elk-node aruba $GW udp" > "$OUT/aruba-udp.txt" 2>&1 && grep -q "
 for _ in $(seq 1 30); do in_box 'ss -lun | grep -q ":6519 "' && break; sleep 2; done
 fw_has 6519 "$GW" udp && ! fw_has 6519 "$GW" && ok "its firewall rule is UDP now (and the TLS one gone)" || bad "6519/udp rule for $GW: $(in_box 'ufw status 2> /dev/null | grep 6519; firewall-cmd --list-rich-rules 2> /dev/null | grep 6519')"
 # (UDP has no answer: a packet sent while the firewall or rsyslog is still taking the change is simply lost, so the
-# line is sent every 3 seconds, as a device keeps sending, until one is stored)
+# line is sent every 3 seconds, as a device keeps sending, until one is stored; the change also restarted Logstash,
+# which takes minutes here, and rsyslog keeps the lines until it is back)
 n=0
-for _ in $(seq 1 30); do
+for _ in $(seq 1 100); do
     python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b"<190>Dec  5 10:30:00 SW-OLD-3 00076 ports: port 7 is now off-line", (sys.argv[1], 6519))' "$IP"
     sleep 3
     n=$(cnt 'logs-aruba-*' '{"query":{"term":{"observer.name":"SW-OLD-3"}}}'); [ "${n:-0}" -ge 1 ] && break
