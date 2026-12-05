@@ -1636,7 +1636,9 @@ print('FOLDER none')
     $at = SpamLands 'spammer@outside.example' $true
     if ($at -ne 'Junk Mail') { throw "SpamAV: with no choices made, spam went to $at, not Junk Mail" }
     SpamPrefs @{ inEnabled = '1'; inAction = 'inbox' }
+    # (the mail server takes the new filter within a minute: a message sent sooner may still meet the old one)
     $at = SpamLands 'spammer@outside.example' $true
+    for ($k = 0; $k -lt 3 -and $at -ne 'INBOX'; $k++) { Write-Host "   (went to ${at}: the new filter may not be in use yet; again in 20 s)"; Start-Sleep 20; $at = SpamLands 'spammer@outside.example' $true }
     if ($at -ne 'INBOX') { throw "SpamAV: set to 'Inbox, marked', spam went to $at" }
     Ok 'SpamAV: a mailbox set to keep spam in the inbox gets it there (no choice: Junk Mail)'
     SpamPrefs @{ inEnabled = '1'; inScore = '10'; inAction = 'folder'; inAllow = 'friend@outside.example'; inBlock = "pest.example`n*@nuisance.example" }
