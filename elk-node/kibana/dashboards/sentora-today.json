@@ -174,6 +174,38 @@
       "type": "dashboardLink"
      },
      {
+      "destination": "sentora-wifiwall",
+      "label": "Wi-Fi wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifi",
+      "label": "Wi-Fi",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifihealth",
+      "label": "Wi-Fi health",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-switches",
+      "label": "Switches",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
       "destination": "sentora-m365",
       "label": "Microsoft 365",
       "options": {

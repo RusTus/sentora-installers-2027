@@ -133,7 +133,7 @@ for _ in $(seq 1 40); do curl -sk -o /dev/null -w '%{http_code}' "https://$IP/lo
 echo | openssl s_client -connect "$IP:443" -CAfile "$W/node-ca.crt" -verify_return_error > /dev/null 2>&1 && ok "Kibana's certificate is signed by the node's own authority" || bad "Kibana's certificate is not the node's"
 KB() { local p=$1; shift; curl -sk -u "sentora-admin:$ADMINPW" -H 'elastic-api-version: 2023-10-31' "$@" "https://$IP$p"; }
 D=$(KB '/api/dashboards?per_page=50')
-for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
+for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
 KB '/api/saved_objects/dashboard/sentora-worldmap' | grep -q 'sentora-world-map' && ok "the world map is on its dashboard" || bad "the world map is not on the World map dashboard"
 [ "$(KB '/api/saved_objects/dashboard/sentora-flows' | grep -o '"id":"sentora-flow-[a-z]*"' | sort -u | wc -l)" = 4 ] && ok "the four flow charts are on the Flows dashboard" || bad "the flow charts are not on the Flows dashboard"
 KB '/api/saved_objects/visualization/sentora-flow-attacks' | grep -q 'vega.github.io/schema' && ok "the flow charts are Vega charts" || bad "the attacks flow chart is not a Vega chart"
@@ -221,9 +221,9 @@ grep -q "notices:0" "$OUT/alerts-clear.txt" && ok "the notice went when the aler
 grep -q '"alerts"' "$OUT/alerts-stranger.txt" && bad "6515 answered another certificate" || ok "6515 turns away another certificate"
 
 say "Other sources: a FortiGate, Veeam, Microsoft 365, an online store"
-fw_has() { # port address: a rule lets that address (only) reach that port
-    if [ "$PKGS" = apt ]; then in_box "ufw status | grep -qE \"^$1/tcp +ALLOW( IN)? +$2( |\$)\""
-    else in_box "firewall-cmd --list-rich-rules | grep -q 'source address=\"$2\" port port=\"$1\" protocol=\"tcp\" accept'"; fi
+fw_has() { # port address [proto]: a rule lets that address (only) reach that port
+    if [ "$PKGS" = apt ]; then in_box "ufw status | grep -qE \"^$1/${3:-tcp} +ALLOW( IN)? +$2( |\$)\""
+    else in_box "firewall-cmd --list-rich-rules | grep -q 'source address=\"$2\" port port=\"$1\" protocol=\"${3:-tcp}\" accept'"; fi
 }
 cnt() { es "'https://127.0.0.1:9200/$1/_count' -d '$2'" 2> /dev/null | sed -n 's/.*"count":\([0-9]*\).*/\1/p'; }
 waitcnt() { # index query want
@@ -270,6 +270,28 @@ n=$(waitcnt 'logs-veeam-*' '{"query":{"match_all":{}}}' 7)
 [ "$n" = 7 ] && ok "Veeam's 7 events arrived" || bad "Veeam events: $n of 7 ($(cat "$OUT/veeam-send.txt"))"
 [ "$(cnt 'logs-veeam-*' '{"query":{"bool":{"filter":[{"term":{"veeam_job.name":"Offsite Copy"}},{"term":{"veeam_job.result":"Failed"}}]}}}')" = 1 ] && ok "a failed job with its name and result" || bad "the failed job was not read"
 in_box 'sentora-elk-node alerts' | grep -q "Veeam: Offsite Copy failed" && ok "the failed Veeam job is an alert" || bad "no alert for the failed Veeam job"
+# Aruba: the runner plays the controller and two switches over TLS on 6519 (its address only), then one device over UDP
+in_box "sentora-elk-node aruba $GW" > "$OUT/aruba-on.txt" 2>&1 && grep -q "logging .* dest-port 6519 tls" "$OUT/aruba-on.txt" && grep -q "tls 6519 auth-mode certificate" "$OUT/aruba-on.txt" \
+    && ok "sentora-elk-node aruba: switched on, with the controller's and the switches' steps" || bad "aruba on: $(tail -5 "$OUT/aruba-on.txt")"
+for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6519 " && ss -ltn | grep -q "127.0.0.1:5520 "' && break; sleep 3; done
+fw_has 6519 "$GW" && ok "the firewall lets only that device reach 6519" || bad "no 6519 rule for $GW"
+python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6519 "$W/node-ca.crt" - - "$REPO/tests/elk/aruba.txt" > "$OUT/aruba-send.txt" 2>&1
+n=$(waitcnt 'logs-aruba-*' '{"query":{"match_all":{}}}' 18)
+[ "$n" = 18 ] && ok "Aruba's 18 lines arrived (controller and switches)" || bad "Aruba lines: $n of 18 ($(cat "$OUT/aruba-send.txt"))"
+[ "$(cnt 'logs-aruba-*' '{"query":{"term":{"tags":"aruba_unparsed"}}}')" = 0 ] && ok "all of them understood" || bad "Aruba lines not understood"
+[ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"sign-in"}},{"term":{"user.name":"jsmith"}},{"term":{"aruba.ssid":"HEMSAW-Corp"}},{"term":{"aruba.ap":"AP-Office-1"}},{"term":{"client.mac":"a4:83:e7:11:22:33"}}]}}}')" = 1 ] \
+    && ok "a Wi-Fi sign-in with the person, network, access point and device" || bad "the Wi-Fi sign-in was not read"
+[ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"sign-in-failed"}},{"term":{"user.name":"bob"}},{"term":{"event.outcome":"failure"}}]}}}')" = 1 ] && ok "a failed Wi-Fi sign-in" || bad "the failed sign-in was not read"
+[ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"channel-change"}},{"term":{"aruba.reason":"interference"}},{"term":{"aruba.band":"2.4 GHz"}},{"term":{"aruba.channel":6}}]}}}')" = 1 ] \
+    && ok "a channel change with its reason and band" || bad "the channel change was not read"
+[ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"terms":{"event.action":["roam","weak-signal","interference","radar"]}}]}}}')" = 4 ] && ok "roaming, weak signal, interference and radar are told apart" || bad "the radio events were not told apart"
+[ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"aruba.device":"switch"}},{"term":{"event.action":"port-down"}}]}}}')" = 2 ] && ok "ports going down on an AOS-CX and an ArubaOS-Switch" || bad "switch port events were not read"
+in_box "sentora-elk-node aruba $GW udp" > "$OUT/aruba-udp.txt" 2>&1 && grep -q "UDP port 6519" "$OUT/aruba-udp.txt" && ok "a device that can not do TLS: UDP, from its address only" || bad "aruba udp: $(tail -3 "$OUT/aruba-udp.txt")"
+for _ in $(seq 1 30); do in_box 'ss -lun | grep -q ":6519 "' && break; sleep 2; done
+fw_has 6519 "$GW" udp && ! fw_has 6519 "$GW" && ok "its firewall rule is UDP now (and the TLS one gone)" || bad "6519/udp rule for $GW: $(in_box 'ufw status 2> /dev/null | grep 6519; firewall-cmd --list-rich-rules 2> /dev/null | grep 6519')"
+python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b"<190>Dec  5 10:30:00 SW-OLD-3 00076 ports: port 7 is now off-line", (sys.argv[1], 6519))' "$IP"
+n=$(waitcnt 'logs-aruba-*' '{"query":{"term":{"observer.name":"SW-OLD-3"}}}' 1)
+[ "$n" = 1 ] && ok "a line over UDP arrived" || bad "the UDP line did not arrive ($(in_box 'journalctl -u rsyslog -n 5 --no-pager' | tail -3))"
 # Active Directory: a domain controller's Winlogbeat on 6518 (TLS both ways); Filebeat stands in for it (the same protocol)
 in_box "sentora-elk-node windows $GW" > "$OUT/windows-on.txt" 2>&1 && grep -q "sentora-dc-$GW.ps1" "$OUT/windows-on.txt" && ok "sentora-elk-node windows: switched on, with the setup script" || bad "windows on: $(tail -5 "$OUT/windows-on.txt")"
 in_box "stat -c %a /root/sentora-dc-$GW.ps1" | grep -qx 600 && in_box "grep -q 'BEGIN PRIVATE KEY' /root/sentora-dc-$GW.ps1 && grep -q ':6518' /root/sentora-dc-$GW.ps1" \
@@ -330,7 +352,7 @@ for _ in $(seq 1 30); do [ "$(vsn vm)" = 12 ] && break; sleep 5; done
 [ "$(cnt 'logs-vsphere-*' '{"query":{"bool":{"filter":[{"term":{"vmw.kind":"host"}},{"exists":{"field":"vmw.cpu_pct"}},{"exists":{"field":"vmw.mem_pct"}}]}}}')" -ge 4 ] && ok "hosts with their CPU and memory" || bad "hosts without CPU or memory"
 in_box 'echo "{\"vs_ds_pct\": 1}" > /etc/sentora-elk-alerts/limits.json; sentora-elk-node alerts' > "$OUT/vs-alerts.txt" 2>&1; in_box 'rm -f /etc/sentora-elk-alerts/limits.json'
 grep -q "Datastore LocalDS_0 is" "$OUT/vs-alerts.txt" && ok "a datastore over its limit is an alert" || bad "no datastore alert: $(grep -i vsphere "$OUT/vs-alerts.txt" | head -3)"
-in_box 'sentora-elk-node sources' > "$OUT/sources.txt" 2>&1; grep -q "^fortigate *on" "$OUT/sources.txt" && grep -q "^veeam *on" "$OUT/sources.txt" && grep -q "^windows *on ($GW)" "$OUT/sources.txt" && grep -q "^vsphere *on ($VC)" "$OUT/sources.txt" && ok "sentora-elk-node sources lists them" || bad "sources: $(cat "$OUT/sources.txt")"
+in_box 'sentora-elk-node sources' > "$OUT/sources.txt" 2>&1; grep -q "^fortigate *on" "$OUT/sources.txt" && grep -q "^veeam *on" "$OUT/sources.txt" && grep -q "^windows *on ($GW)" "$OUT/sources.txt" && grep -q "^vsphere *on ($VC)" "$OUT/sources.txt" && grep -q "^aruba *on ($GW, udp)" "$OUT/sources.txt" && ok "sentora-elk-node sources lists them" || bad "sources: $(cat "$OUT/sources.txt")"
 # Microsoft 365: the reader against the test's stand-in for Microsoft (login, Graph, reports)
 docker cp "$REPO/tests/elk/fakegraph.py" "$NAME:/root/fakegraph.py"
 in_box 'cd /root && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout fg.key -out fg.crt -subj /CN=localhost -addext subjectAltName=DNS:localhost -days 2 2> /dev/null; install -m 644 fg.crt /usr/local/share/fg-test.crt; (python3 -I fakegraph.py 18443 fg.crt fg.key > /dev/null 2>&1 &)'
@@ -351,6 +373,20 @@ printf 'yes\nveeam-test\n' | docker exec -i "$NAME" sentora-elk-node veeam-api 1
 grep -q "SHA-256" "$OUT/veeam-api.txt" && grep -q "4 machine(s) with backups, 2 job(s), 2 repositories" "$OUT/veeam-api.txt" && ok "Veeam's API: fingerprint shown and pinned, machines and jobs read" || bad "veeam-api: $(tail -6 "$OUT/veeam-api.txt")"
 in_box 'stat -c "%U:%G %a" /etc/sentora-elk-reader/veeam.json' | grep -q "^root:sentora-elk-reader 640$" && ok "Veeam's password is root's and the reader's only" || bad "veeam.json is open"
 printf 'no\n' | docker exec -i "$NAME" sentora-elk-node veeam-api 127.0.0.1 'OFFICE\viewer' > "$OUT/veeam-api-no.txt" 2>&1
+# Aruba's controller API: the stand-in on 4343 with its own certificate; access points, radios, clients and their signal
+docker cp "$REPO/tests/elk/fakearuba.py" "$NAME:/root/fakearuba.py"
+in_box 'cd /root && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout fa.key -out fa.crt -subj /CN=MC7205 -days 2 2> /dev/null; (python3 -I fakearuba.py 4343 fa.crt fa.key > /dev/null 2>&1 &)'
+for _ in $(seq 1 20); do in_box 'ss -ltn | grep -q ":4343 "' && break; sleep 1; done
+printf 'yes\naruba-test\n' | docker exec -i "$NAME" sentora-elk-node aruba-api 127.0.0.1 sentora-ro > "$OUT/aruba-api.txt" 2>&1
+grep -q "SHA-256" "$OUT/aruba-api.txt" && grep -q "4 AP(s) (3 up), 4 radio(s), 3 client(s) (1 with a weak signal)" "$OUT/aruba-api.txt" && ok "Aruba's API: fingerprint pinned; access points, radios and clients read" || bad "aruba-api: $(tail -8 "$OUT/aruba-api.txt")"
+in_box 'stat -c "%U:%G %a" /etc/sentora-elk-reader/aruba.json' | grep -q "^root:sentora-elk-reader 640$" && ok "the controller's password is root's and the reader's only" || bad "aruba.json is open"
+[ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"client"}},{"term":{"user.name":"mjones"}},{"range":{"aruba.snr":{"lt":15}}},{"term":{"aruba.problem":true}},{"term":{"aruba.band":"2.4 GHz"}}]}}}')" -ge 1 ] \
+    && ok "a phone with a weak signal and many resends is marked" || bad "the weak client was not marked"
+[ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"radio"}},{"term":{"aruba.ap":"AP-Lobby"}},{"term":{"aruba.util_pct":81}},{"term":{"aruba.interference_pct":62}},{"term":{"aruba.noise_floor":-82}},{"term":{"aruba.clients":1}}]}}}')" -ge 1 ] \
+    && ok "a radio with its channel use, interference, noise and clients" || bad "the radio figures were not read"
+in_box 'sentora-elk-node alerts' > "$OUT/aruba-alerts.txt" 2>&1
+grep -q "Access point AP-Warehouse is down" "$OUT/aruba-alerts.txt" && grep -q "AP-Lobby's 2.4 GHz radio is 81% busy" "$OUT/aruba-alerts.txt" && grep -q "Wireless threat seen by MC7205" "$OUT/aruba-alerts.txt" \
+    && ok "an AP down, a busy radio and a rogue AP are alerts" || bad "Aruba alerts: $(grep -i -e aruba -e "access point" -e radio "$OUT/aruba-alerts.txt" | head -5)"
 grep -q "Not accepted" "$OUT/veeam-api-no.txt" && ok "a fingerprint not accepted changes nothing" || bad "veeam-api without yes: $(tail -3 "$OUT/veeam-api-no.txt")"
 in_box 'sentora-elk-node alerts' | grep -q "OLDAPP02 has no backup" && ok "a machine without a recent backup is an alert" || bad "no alert for the stale backup"
 # the panel sees which are on (with the alerts)

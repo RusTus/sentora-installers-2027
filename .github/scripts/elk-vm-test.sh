@@ -58,7 +58,7 @@ if command -v cloud-localds > /dev/null; then cloud-localds "$VMDIR/seed.iso" "$
 else genisoimage -quiet -output "$VMDIR/seed.iso" -volid cidata -joliet -rock "$VMDIR/user-data" "$VMDIR/meta-data"; fi
 MEM=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 - 3072 )); [ $MEM -gt 10240 ] && MEM=10240
 FWD="hostfwd=tcp:127.0.0.1:$SSHP-:22,hostfwd=tcp:127.0.0.1:8443-:443"
-for p in 6514 6515 6516 6517 6518; do FWD="$FWD,hostfwd=tcp:127.0.0.1:$p-:$p"; done
+for p in 6514 6515 6516 6517 6518 6519; do FWD="$FWD,hostfwd=tcp:127.0.0.1:$p-:$p"; done
 qemu-system-x86_64 -enable-kvm -cpu host -machine q35 -m "$MEM" -smp "$(nproc)" \
     -drive file="$VMDIR/disk.qcow2",if=virtio,cache=unsafe,discard=unmap -drive file="$VMDIR/seed.iso",if=virtio,format=raw,readonly=on \
     -netdev user,id=n0,$FWD -device virtio-net-pci,netdev=n0 -device virtio-rng-pci \
@@ -107,6 +107,11 @@ python3 -I "$INST/tests/elk/srcsend.py" 127.0.0.1 6517 "$W/node-ca.crt" - - "$W/
 n=$(waitcnt 'logs-fortigate-*' '{"query":{"match_all":{}}}' 15); [ "$n" = 15 ] && ok "the FortiGate's 15 lines arrived (rsyslog on 6516, SELinux enforcing)" || bad "FortiGate lines: $n of 15 ($(cat "$OUT/fgt-send.txt"))"
 n=$(waitcnt 'logs-veeam-*' '{"query":{"match_all":{}}}' 7); [ "$n" = 7 ] && ok "Veeam's 7 events arrived (rsyslog on 6517)" || bad "Veeam events: $n of 7"
 vm "semanage port -l | grep -E '^syslogd_port_t'" | tee "$OUT/ports.txt" | grep -q 6516 && ok "6516/6517 are labelled for rsyslog" || bad "the syslog ports are not labelled: $(cat "$OUT/ports.txt")"
+vm 'sentora-elk-node aruba 10.0.2.2' > "$OUT/aruba-on.txt" 2>&1
+for _ in $(seq 1 60); do vm 'ss -ltn | grep -q ":6519 " && ss -ltn | grep -q "127.0.0.1:5520 "' && break; sleep 3; done
+python3 -I "$INST/tests/elk/srcsend.py" 127.0.0.1 6519 "$W/node-ca.crt" - - "$INST/tests/elk/aruba.txt" > "$OUT/aruba-send.txt" 2>&1
+n=$(waitcnt 'logs-aruba-*' '{"query":{"match_all":{}}}' 18); [ "$n" = 18 ] && ok "Aruba's 18 lines arrived (rsyslog on 6519, SELinux enforcing)" || bad "Aruba lines: $n of 18 ($(cat "$OUT/aruba-send.txt"))"
+grep -qE 'syslogd_port_t +udp +.*\b6519\b' "$OUT/ports.txt" || vm "semanage port -l | grep -qE '^syslogd_port_t +udp +.*\\b6519\\b'" && ok "6519 (TLS and UDP) is labelled for rsyslog" || bad "6519/udp is not labelled"
 
 say "A domain controller (Winlogbeat's protocol, Filebeat on the runner) on 6518"
 vm 'sentora-elk-node windows 10.0.2.2' > "$OUT/windows-on.txt" 2>&1

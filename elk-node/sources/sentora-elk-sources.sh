@@ -13,6 +13,11 @@
 #   sentora-elk-node windows off [ADDRESS]   stop taking that DC (or all of them)
 #   sentora-elk-node vsphere ADDRESS USER   VMware vCenter (or one ESXi host): hosts, VMs, datastores each minute,
 #                                        read by Metricbeat with a read-only user; vCenter's certificate pinned
+#   sentora-elk-node aruba ADDRESS [udp]   an Aruba device (the Mobility Controller, or a switch; run once for each):
+#                                        its syslog over TLS on 6519 (or UDP 6519 for one that can not do TLS), from ADDRESS only
+#   sentora-elk-node aruba off [ADDRESS]   stop taking that device (or all of them)
+#   sentora-elk-node aruba-api ADDRESS USER   the Mobility Controller's REST API (a read-only user), every 5 minutes:
+#                                        access points, radios (channel, how busy, noise), each phone's signal and retries
 #   sentora-elk-node SOURCE off          stop taking it (what came in stays until the keeping time ends)
 #   sentora-elk-node sources             what is on, and when each last sent something
 #
@@ -64,7 +69,7 @@ pipelines() {
         else
             rm -f /etc/logstash/sources.d/windows.conf
         fi
-        for s in fortigate veeam vsphere; do
+        for s in fortigate veeam vsphere aruba; do
             if [ -s "$SRC/$s" ] && [ -f "$C/files/$s.conf" ]; then
                 install -m 640 -o root -g logstash "$C/files/$s.conf" "/etc/logstash/sources.d/$s.conf"
                 echo "- pipeline.id: $s"
@@ -96,7 +101,7 @@ windows_certs() {
 # rsyslog: TLS inputs for the syslog sources that are on (and nothing when none is)
 rsyslog_conf() {
     local f=/etc/rsyslog.d/40-sentora-sources.conf any=0 s
-    for s in fortigate veeam; do [ -s "$SRC/$s" ] && any=1; done
+    for s in fortigate veeam aruba; do [ -s "$SRC/$s" ] && any=1; done
     if [ "$any" = 0 ]; then
         [ -f "$f" ] && { rm -f "$f"; systemctl restart rsyslog > /dev/null 2>&1; }
         return 0
@@ -111,12 +116,20 @@ rsyslog_conf() {
     # (Veeam's Windows checks the name it connects to: the certificate with this node's addresses, Kibana's)
     cat $C/web.crt $C/ca.crt > "$RS/web.crt.new"; install -m 640 -o root -g "$g" "$RS/web.crt.new" "$RS/web.crt"; rm -f "$RS/web.crt.new"
     install -m 640 -o root -g "$g" $C/web.key "$RS/web.key"
-    local imtcp='module(load="imtcp")'
+    local imtcp='module(load="imtcp")' imudp='module(load="imudp")'
     # (loaded by another file already? only a line that is not a comment counts: Ubuntu ships it commented out)
     grep -lqsE '^[[:space:]]*(module\(load="imtcp"|\$ModLoad[[:space:]]+imtcp)' /etc/rsyslog.conf $(ls /etc/rsyslog.d/*.conf 2> /dev/null | grep -v 40-sentora-sources) 2> /dev/null && imtcp='# (imtcp is loaded by another file)'
+    grep -lqsE '^[[:space:]]*(module\(load="imudp"|\$ModLoad[[:space:]]+imudp)' /etc/rsyslog.conf $(ls /etc/rsyslog.d/*.conf 2> /dev/null | grep -v 40-sentora-sources) 2> /dev/null && imudp='# (imudp is loaded by another file)'
+    # (Aruba: the devices' addresses, those that send over TLS and those that can only send UDP)
+    local atls='' audp=''
+    if [ -s "$SRC/aruba" ]; then
+        atls=$(awk '$2 == "tls" && $1 ~ /^[0-9a-fA-F:.]+$/ {printf "%s\"%s\"", (n++ ? ", " : ""), $1}' "$SRC/aruba")
+        audp=$(awk '$2 == "udp" && $1 ~ /^[0-9a-fA-F:.]+$/ {printf "%s\"%s\"", (n++ ? ", " : ""), $1}' "$SRC/aruba")
+    fi
     {
         echo "# Sentora Elk node: other sources over TLS (sentora-elk-node sources). Made anew by that command."
         echo "$imtcp"
+        [ -n "$audp" ] && echo "$imudp"
         echo 'template(name="sentora_src_json" type="list" option.jsonf="on") {'
         echo '    property(outname="message" name="rawmsg" format="jsonf")'
         echo '    property(outname="from" name="fromhost-ip" format="jsonf")'
@@ -147,6 +160,31 @@ rsyslog_conf() {
             echo '    stop'
             echo '}'
         fi
+        if [ -n "$atls" ] || [ -n "$audp" ]; then
+            # Aruba: the controller and the switches show no certificate of their own; their addresses only, here and in
+            # the firewall (the node shows the certificate with its addresses, as for Veeam: they check it against the node's CA)
+            echo 'ruleset(name="sentora_aruba_out") {'
+            echo '    action(type="omfwd" target="127.0.0.1" port="5520" protocol="tcp" template="sentora_src_json"'
+            echo '           queue.type="LinkedList" queue.filename="sentora_aruba" queue.maxDiskSpace="1g" queue.saveOnShutdown="on" action.resumeRetryCount="-1")'
+            echo '}'
+        fi
+        if [ -n "$atls" ]; then
+            echo "input(type=\"imtcp\" port=\"6519\" name=\"aruba\" ruleset=\"sentora_aruba\" MaxSessions=\"50\""
+            echo "      StreamDriver.Name=\"gtls\" StreamDriver.Mode=\"1\" StreamDriver.AuthMode=\"anon\""
+            echo "      StreamDriver.CAFile=\"$RS/ca.crt\" StreamDriver.CertFile=\"$RS/web.crt\" StreamDriver.KeyFile=\"$RS/web.key\")"
+            echo 'ruleset(name="sentora_aruba") {'
+            echo "    if \$fromhost-ip == [$atls] then call sentora_aruba_out"
+            echo '    stop'
+            echo '}'
+        fi
+        if [ -n "$audp" ]; then
+            # (UDP, for a device that can not do TLS: no encryption, so its address only, and only on this port)
+            echo 'input(type="imudp" port="6519" name="aruba_udp" ruleset="sentora_aruba_udp")'
+            echo 'ruleset(name="sentora_aruba_udp") {'
+            echo "    if \$fromhost-ip == [$audp] then call sentora_aruba_out"
+            echo '    stop'
+            echo '}'
+        fi
     } > "$f.new"
     chmod 644 "$f.new"; mv "$f.new" "$f"
     if ! rsyslogd -N1 > $C/rsyslog-check.txt 2>&1; then
@@ -159,7 +197,7 @@ rsyslog_conf() {
 
 # the reader (Microsoft 365): on while it has something to read
 reader() {
-    if [ -s "$SRC/m365" ] || [ -s "$SRC/veeam-api" ]; then
+    if [ -s "$SRC/m365" ] || [ -s "$SRC/veeam-api" ] || [ -s "$SRC/aruba-api" ]; then
         systemctl enable sentora-elk-reader > /dev/null 2>&1; systemctl restart sentora-elk-reader
     else
         systemctl disable --now sentora-elk-reader > /dev/null 2>&1
@@ -202,7 +240,7 @@ UNIT_EOF
 # which sources are on, for the alerts service (the panel shows it): on or off only, no addresses
 publish() {
     local s out='{'
-    for s in fortigate veeam m365 windows vsphere; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
+    for s in fortigate veeam m365 windows vsphere aruba; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
     out="${out%, }}"
     [ -d /etc/sentora-elk-alerts ] && { printf '%s\n' "$out" > /etc/sentora-elk-alerts/sources.json; chown root:sentora-elk-alerts /etc/sentora-elk-alerts/sources.json; chmod 640 /etc/sentora-elk-alerts/sources.json; }
 }
@@ -398,6 +436,76 @@ case "${1:-sources}" in
         else
             say "Nothing from vCenter yet. Look at: journalctl -u sentora-vsphere -n 30   and /var/log/sentora-vsphere"
         fi ;;
+    aruba)
+        a=${2:-}; how=${3:-tls}
+        if [ "$a" = off ]; then
+            b=${3:-}
+            if [ -n "$b" ]; then awk -v b="$b" '$1 != b' "$SRC/aruba" > "$SRC/aruba.new" 2> /dev/null; mv "$SRC/aruba.new" "$SRC/aruba"
+            else rm -f "$SRC/aruba"; fi
+            [ -s "$SRC/aruba" ] || rm -f "$SRC/aruba"
+            apply; say "The Aruba device${b:+ $b} is no longer taken."; exit 0
+        fi
+        ip_ok "$a" && { [ "$how" = tls ] || [ "$how" = udp ]; } || { say "sentora-elk-node aruba ADDRESS [udp]   (the Aruba controller's or a switch's address as this node sees it; run once for each; udp only for a device that can not send over TLS)"; exit 2; }
+        touch "$SRC/aruba"; awk -v b="$a" '$1 != b' "$SRC/aruba" > "$SRC/aruba.new"; echo "$a $how" >> "$SRC/aruba.new"; mv "$SRC/aruba.new" "$SRC/aruba"; chmod 600 "$SRC/aruba"
+        install -m 644 $C/ca.crt /root/sentora-elk-ca.crt
+        apply || exit 1
+        me=$(hostname -I 2> /dev/null | awk '{print $1}')
+        if [ "$how" = udp ]; then
+            say "The node takes the syslog of $a on UDP port 6519, from that address only."
+            say "  (UDP is not encrypted and its sender can be faked: use it only for a device that can not send over TLS, on your own network)"
+        else
+            say "The node takes the syslog of $a on port 6519 over TLS, from that address only."
+        fi
+        say ""
+        say "On your PC, copy this node's authority from /root: sentora-elk-ca.crt (the device checks the node's certificate with it)."
+        say ""
+        say "If $a is the Mobility Controller (ArubaOS 8; TLS needs 8.9 or newer):"
+        say "  1. Its web page: Configuration > System > Certificates > Import Certificates: sentora-elk-ca.crt as Trusted CA, named sentora-elk-ca."
+        say "  2. Its CLI (config mode):"
+        if [ "$how" = udp ]; then say "       logging $me dest-port 6519"; else say "       logging $me dest-port 6519 tls"; fi
+        say "       logging level informational user"
+        say "       logging level informational wireless"
+        say "       logging level informational security"
+        say "       logging level warnings network"
+        say "       logging level warnings system"
+        say "       write memory"
+        say "  For the radios and each phone's signal as well: sentora-elk-node aruba-api $a USER   (a read-only management user)"
+        say ""
+        say "If $a is an AOS-CX switch:"
+        say "       crypto pki ta-profile sentora-elk-ca"
+        say "         ta-certificate import terminal      (paste sentora-elk-ca.crt, then a line with only END_OF_CERTIFICATE)"
+        say "         exit"
+        if [ "$how" = udp ]; then say "       logging $me udp 6519 severity info"; else say "       logging $me tls 6519 auth-mode certificate severity info"; fi
+        say "       (add  vrf mgmt  when the switch reaches this node through its management port)"
+        say "If $a is an older ArubaOS-Switch (2530, 2930, 3810...):"
+        if [ "$how" = udp ]; then say "       logging $me udp 6519"; else say "       crypto pki ta-profile sentora-elk-ca   then load sentora-elk-ca.crt into it (copy tftp ta-certificate sentora-elk-ca ...)"
+                                 say "       logging $me tls 6519"; fi
+        say "       logging severity info"
+        say ""
+        say "Then: sentora-elk-node sources   (each device is listed with when it last sent something)" ;;
+    aruba-api)
+        a=${2:-}; u=${3:-}
+        if [ "$a" = off ]; then rm -f "$SRC/aruba-api"; install -m 640 -o root -g sentora-elk-reader /dev/null /etc/sentora-elk-reader/aruba.json; publish; reader; say "The Aruba controller's API is no longer read."; exit 0; fi
+        ip_ok "$a" && [[ "$u" =~ ^[A-Za-z0-9._@\\-]{1,64}$ ]] || { say "sentora-elk-node aruba-api CONTROLLER-ADDRESS USER   (a read-only user: on the controller, mgmt-user USER read-only)"; exit 2; }
+        # the controller's own certificate: its fingerprint is shown once, to check, and then only that one is accepted
+        fp=$(timeout 15 openssl s_client -connect "$a:4343" -servername "$a" < /dev/null 2> /dev/null | openssl x509 -outform DER 2> /dev/null | sha256sum | cut -d' ' -f1)
+        [ ${#fp} = 64 ] && [ "$fp" != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ] || { say "The controller does not answer on $a:4343 (is it there, is port 4343 open from this node?)."; exit 1; }
+        say "The controller's certificate on $a:4343, SHA-256:"
+        say "  $(echo "$fp" | sed 's/../&:/g; s/:$//' | tr a-f A-F)"
+        say "  (in a browser on your PC: open https://$a:4343, click the padlock > certificate > details: SHA-256 fingerprint)"
+        read -r -p "Is it the controller's? Type yes to accept it: " ans
+        [ "$ans" = yes ] || { say "Not accepted; nothing was changed."; exit 1; }
+        read -r -s -p "The password of $u: " vpw; echo
+        [ -n "$vpw" ] && [ ${#vpw} -le 200 ] && [[ "$vpw" != *$'\n'* ]] || { say "That password can not be used here."; exit 2; }
+        python3 -I -c 'import json,sys; print(json.dumps({"host": sys.argv[1], "port": 4343, "user": sys.argv[2], "password": sys.argv[3], "sha256": sys.argv[4]}))' "$a" "$u" "$vpw" "$fp" > /etc/sentora-elk-reader/aruba.json.new
+        unset vpw
+        chown root:sentora-elk-reader /etc/sentora-elk-reader/aruba.json.new; chmod 640 /etc/sentora-elk-reader/aruba.json.new
+        mv /etc/sentora-elk-reader/aruba.json.new /etc/sentora-elk-reader/aruba.json
+        echo "$a $u" > "$SRC/aruba-api"
+        publish
+        reader
+        sleep 3
+        runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check | grep -E "^aruba" ;;
     sources)
         for s in fortigate veeam m365; do
             if [ -s "$SRC/$s" ]; then
@@ -419,7 +527,15 @@ case "${1:-sources}" in
             last=$(es "https://127.0.0.1:9200/logs-vsphere-default/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
             printf '%-10s on (%s)   last: %s\n' "vsphere" "$(cut -d' ' -f1 "$SRC/vsphere")" "${last:-nothing yet}"
         else printf '%-10s off\n' "vsphere"; fi
-        if [ -s "$SRC/veeam-api" ]; then printf '%-10s on (%s)   backup coverage, read every hour\n' "veeam-api" "$(cat "$SRC/veeam-api")"; else printf '%-10s off\n' "veeam-api"; fi ;;
+        if [ -s "$SRC/veeam-api" ]; then printf '%-10s on (%s)   backup coverage, read every hour\n' "veeam-api" "$(cat "$SRC/veeam-api")"; else printf '%-10s off\n' "veeam-api"; fi
+        if [ -s "$SRC/aruba" ]; then
+            while read -r d how; do
+                [ -n "$d" ] || continue
+                last=$(es "https://127.0.0.1:9200/logs-aruba-default/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" -d "{\"query\":{\"term\":{\"observer.ip\":\"$d\"}}}" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
+                printf '%-10s on (%s, %s)   last: %s\n' "aruba" "$d" "$how" "${last:-nothing yet}"
+            done < "$SRC/aruba"
+        else printf '%-10s off\n' "aruba"; fi
+        if [ -s "$SRC/aruba-api" ]; then printf '%-10s on (%s)   access points, radios and clients, read every 5 minutes\n' "aruba-api" "$(cut -d' ' -f1 "$SRC/aruba-api")"; else printf '%-10s off\n' "aruba-api"; fi ;;
     refresh)
         # (the installer's --update: the newest pipelines and settings for what is on)
         apply > /dev/null ;;

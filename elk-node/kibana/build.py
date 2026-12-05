@@ -446,7 +446,8 @@ SOURCES = [("sentora-today", "Today"), ("sentora-week", "Week"), ("sentora-flows
            ("sentora-overview", "Panel: Overview"), ("sentora-attackers", "Attackers"),
            ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"),
            ("sentora-internet", "Internet use"), ("sentora-veeam", "Veeam backups"), ("sentora-coverage", "Backup coverage"),
-           ("sentora-ad", "Active Directory"), ("sentora-vsphere", "vSphere"), ("sentora-m365", "Microsoft 365"), ("sentora-shop", "Online store"), ("sentora-funnel", "Store funnel")]
+           ("sentora-ad", "Active Directory"), ("sentora-vsphere", "vSphere"), ("sentora-wifiwall", "Wi-Fi wall"), ("sentora-wifi", "Wi-Fi"), ("sentora-wifihealth", "Wi-Fi health"),
+           ("sentora-switches", "Switches"), ("sentora-m365", "Microsoft 365"), ("sentora-shop", "Online store"), ("sentora-funnel", "Store funnel")]
 FGT = {"type": "data_view_reference", "ref_id": "sentora-fortigate"}
 VEEAM = {"type": "data_view_reference", "ref_id": "sentora-veeam"}
 M365 = {"type": "data_view_reference", "ref_id": "sentora-m365"}
@@ -1155,6 +1156,141 @@ BOARDS["sentora-vsphere"] = build_src("sentora-vsphere", "vSphere", [
     [(48, 3, note("Read from vCenter every minute by Metricbeat on the Elk node with a read-only user (sentora-elk-node vsphere VCENTER USER). "
                   "Alerts in the panel: a datastore filling up, a host in red or too busy, a red alarm, a snapshot older than a week, vCenter gone quiet."))],
 ])
+
+# ---- Aruba (sentora-elk-node aruba: the controller's and the switches' syslog; aruba-api: the controller's API every 5 minutes)
+ARU = {"type": "data_view_reference", "ref_id": "sentora-aruba"}
+NAMES.update({"client.mac": "Device", "aruba.ap": "Access point", "aruba.ssid": "Network (SSID)", "aruba.band": "Band", "aruba.device_type": "Kind of device",
+              "aruba.role": "Role", "aruba.reason": "Why", "aruba.port": "Port", "aruba.level": "Level", "user.name": "Person",
+              "aruba.auth_server": "Checked by", "aruba.channel": "Channel", "event.action": "What"})
+CLI = 'event.action : "client"'
+RAD = 'event.action : "radio"'
+APS = 'event.action : "ap-state"'
+NOW10 = ' and @timestamp >= "now-10m"'
+SW = 'aruba.device : "switch"'
+INT = {"type": "number", "decimals": 0}
+DB = {"type": "number", "decimals": 0, "suffix": " dBm"}
+PCT1 = {"type": "number", "decimals": 0, "suffix": "%"}
+
+
+def lastd(title, dv, kql, cols, rows, limit=50, rank=None, rank_op="max", direction="desc"):
+    """A table of each row's newest values; rank: the column it sorts by (its highest, or rank_op)."""
+    t = {"type": "data_table", "title": title, "data_source": dv, "query": q(kql),
+         "metrics": [dict(last(f) if i != rank else {"operation": rank_op, "field": f}, label=lab, **({"format": fm} if fm else {}))
+                     for i, (f, lab, fm) in enumerate(cols)],
+         "rows": [{"operation": "terms", "fields": [r], "limit": limit if n == 0 else 4, "label": NAMES.get(r, r)} for n, r in enumerate(rows)]}
+    t["rows"][0]["rank_by"] = {"type": "metric", "metric_index": rank, "direction": direction} if rank is not None else {"type": "alphabetical", "direction": "asc"}
+    return t
+
+
+def counts(title, dv, kql, rows, limit=15, label="Times"):
+    return {"type": "data_table", "title": title, "data_source": dv, "query": q(kql), "metrics": [{"operation": "count", "label": label}],
+            "rows": [{"operation": "terms", "fields": [r], "limit": limit if n == 0 else 3, "label": NAMES.get(r, r)} for n, r in enumerate(rows)]}
+
+
+def overtime(title, dv, kql, y, by=None, limit=6, kind="line"):
+    layer = {"type": kind, "data_source": dv, "x": {"operation": "date_histogram", "field": "@timestamp"}, "y": y}
+    if by:
+        layer["breakdown_by"] = {"operation": "terms", "fields": [by], "limit": limit, "label": NAMES.get(by, by)}
+    return {"type": "xy", "title": title, "query": q(kql), "layers": [layer], "legend": {"visibility": "visible", "position": "right"}}
+
+
+UNIQ = lambda f, lab="": {"operation": "unique_count", "field": f, "label": lab}
+BOARDS["sentora-wifi"] = build_src("sentora-wifi", "Wi-Fi", [
+    [(8, 6, tile("On the Wi-Fi now", ARU, CLI + NOW10, UNIQ("client.mac"), {"type": "static", "color": BLUE})),
+     (8, 6, tile("People signed in", ARU, 'event.action : "sign-in"', UNIQ("user.name"), {"type": "static", "color": BLUE})),
+     (8, 6, tile("Failed sign-ins", ARU, 'event.action : "sign-in-failed"', {"operation": "count"}, LOW(5, 20))),
+     (8, 6, tile("Access points up", ARU, APS + " and aruba.ap_up : 1" + NOW10, UNIQ("aruba.ap"), {"type": "static", "color": GREEN})),
+     (8, 6, tile("Access points down", ARU, APS + " and aruba.ap_up : 0" + NOW10, UNIQ("aruba.ap"), LOW(1, 1))),
+     (8, 6, tile("Weak signal now", ARU, CLI + " and aruba.snr < 20" + NOW10, UNIQ("client.mac"), LOW(1, 5)))],
+    [(48, 15, lastd("Who is on the Wi-Fi now (weakest signal first)", ARU, CLI + NOW10,
+                    [("aruba.snr", "Signal (SNR)", DB), ("user.name", "Person", None), ("host.name", "Name", None), ("aruba.device_type", "Kind", None),
+                     ("aruba.ap", "Access point", None), ("aruba.ssid", "Network", None), ("aruba.band", "Band", None), ("client.ip", "Address", None),
+                     ("aruba.tx_retry_pct", "Resent", PCT1)], ["client.mac"], 100, rank=0, rank_op="min", direction="asc"))],
+    [(12, 12, ring("Clients by network (SSID)", ARU, CLI + NOW10, "aruba.ssid", UNIQ("client.mac", "Clients"))),
+     (12, 12, ring("Clients by band", ARU, CLI + NOW10, "aruba.band", UNIQ("client.mac", "Clients"), 3)),
+     (12, 12, ring("Kinds of device", ARU, CLI + NOW10, "aruba.device_type", UNIQ("client.mac", "Clients"), 8)),
+     (12, 12, ring("Clients by access point", ARU, CLI + NOW10, "aruba.ap", UNIQ("client.mac", "Clients"), 10))],
+    [(24, 11, overtime("Clients over time, by network", ARU, CLI, [UNIQ("client.mac", "Clients")], "aruba.ssid")),
+     (24, 11, overtime("Sign-ins and failures", ARU, 'event.action : ("sign-in" or "sign-in-failed")', [{"operation": "count", "label": "Sign-ins"}], "event.action", 2, "bar_stacked"))],
+    [(16, 12, counts("Failed sign-ins: who", ARU, 'event.action : "sign-in-failed"', ["user.name", "aruba.reason"])),
+     (16, 12, counts("Failed sign-ins: which device", ARU, 'event.action : "sign-in-failed"', ["client.mac", "aruba.ap"])),
+     (16, 12, counts("Sign-ins by person", ARU, 'event.action : "sign-in"', ["user.name", "aruba.ssid"], 20, "Sign-ins"))],
+    [(16, 10, ring("Roles given", ARU, CLI + NOW10, "aruba.role", UNIQ("client.mac", "Clients"))),
+     (32, 10, overtime("Data moved over the Wi-Fi (packets, by access point)", ARU, CLI, [{"operation": "sum", "field": "aruba.packets", "label": "Packets"}], "aruba.ap", 8, "area_stacked"))],
+    [(48, 3, note("From the Aruba controller: its syslog (sign-ins, joins, roams; sentora-elk-node aruba ADDRESS) and its API every 5 minutes "
+                  "(who is on which access point, signal and retries; sentora-elk-node aruba-api ADDRESS USER). SNR: 25 dB or more is good, under 20 weak, under 15 poor."))],
+])
+
+BOARDS["sentora-wifihealth"] = build_src("sentora-wifihealth", "Wi-Fi health", [
+    [(8, 6, tile("Busy radios (over 70%)", ARU, RAD + " and aruba.util_pct >= 70" + NOW10, UNIQ("aruba.ap"), LOW(1, 3))),
+     (8, 6, tile("2.4 GHz channel use", ARU, RAD + ' and aruba.band : "2.4 GHz"' + NOW10, {"operation": "average", "field": "aruba.util_pct"}, BUSY, fmt=PCT1)),
+     (8, 6, tile("5 GHz channel use", ARU, RAD + ' and aruba.band : "5 GHz"' + NOW10, {"operation": "average", "field": "aruba.util_pct"}, BUSY, fmt=PCT1)),
+     (8, 6, tile("Poor connections now", ARU, CLI + " and aruba.problem : true" + NOW10, UNIQ("client.mac"), LOW(1, 5))),
+     (8, 6, tile("Channel changes", ARU, 'event.action : ("channel-change" or "radar")', {"operation": "count"}, LOW(10, 40))),
+     (8, 6, tile("Roams", ARU, 'event.action : "roam"', {"operation": "count"}, {"type": "static", "color": BLUE}))],
+    [(48, 13, {"type": "data_table", "title": "Radios now (busiest first): channel, how busy, interference, noise, clients", "data_source": ARU, "query": q(RAD + NOW10),
+               "metrics": [{"operation": "max", "field": "aruba.util_pct", "label": "Busy", "format": PCT1}, dict(last("aruba.interference_pct"), label="Interference", format=PCT1),
+                           dict(last("aruba.noise_floor"), label="Noise", format=DB), dict(last("aruba.channel"), label="Channel"), dict(last("aruba.clients"), label="Clients"),
+                           dict(last("aruba.eirp"), label="Power (dBm)")],
+               "rows": [{"operation": "terms", "fields": ["aruba.ap"], "limit": 100, "label": "Access point", "rank_by": {"type": "metric", "metric_index": 0, "direction": "desc"}},
+                        {"operation": "terms", "fields": ["aruba.band"], "limit": 3, "label": "Band"}]})],
+    [(48, 13, lastd("Phones and laptops with a poor connection now (weak signal or many resends)", ARU, CLI + " and aruba.problem : true" + NOW10,
+                    [("aruba.snr", "Signal (SNR)", DB), ("aruba.tx_retry_pct", "Resent", PCT1), ("aruba.health", "Health", PCT1), ("user.name", "Person", None),
+                     ("aruba.device_type", "Kind", None), ("aruba.ap", "Access point", None), ("aruba.band", "Band", None), ("aruba.tx_rate", "Speed (Mbit/s)", None),
+                     ("aruba.assoc_count", "Joins", None)], ["client.mac"], 50, rank=0, rank_op="min", direction="asc"))],
+    [(24, 11, overtime("Channel use by band", ARU, RAD, [{"operation": "average", "field": "aruba.util_pct", "label": "Busy", "format": PCT1}], "aruba.band", 3)),
+     (24, 11, overtime("Interference by band", ARU, RAD, [{"operation": "average", "field": "aruba.interference_pct", "label": "Interference", "format": PCT1}], "aruba.band", 3))],
+    [(24, 11, overtime("Noise floor by band (higher is worse)", ARU, RAD, [{"operation": "max", "field": "aruba.noise_floor", "label": "Noise", "format": DB}], "aruba.band", 3)),
+     (24, 11, overtime("Signal of the clients (average SNR, by band)", ARU, CLI, [{"operation": "average", "field": "aruba.snr", "label": "SNR", "format": DB}], "aruba.band", 3))],
+    [(16, 12, counts("Channel changes: where and why", ARU, 'event.action : "channel-change"', ["aruba.ap", "aruba.reason"])),
+     (16, 12, counts("Interference seen", ARU, 'event.action : "interference"', ["aruba.ap", "aruba.band"])),
+     (16, 12, counts("Radar (DFS): the 5 GHz radio had to move", ARU, 'event.action : "radar"', ["aruba.ap", "aruba.channel"]))],
+    [(16, 12, counts("Roaming: devices that rejoin most", ARU, 'event.action : ("connect" or "roam" or "disconnect")', ["client.mac", "event.action"], 15, "Times")),
+     (16, 12, counts("Failed roams and joins", ARU, 'event.action : ("roam-failed" or "connect-failed")', ["client.mac", "aruba.ap"])),
+     (16, 12, counts("Weak-signal reports", ARU, 'event.action : "weak-signal"', ["aruba.ap", "aruba.band"]))],
+    [(24, 10, overtime("Roams over time", ARU, 'event.action : ("roam" or "roam-failed")', [{"operation": "count", "label": "Roams"}], "event.action", 2, "bar_stacked")),
+     (24, 10, counts("Wireless threats (rogue APs, spoofing, floods)", ARU, 'event.action : "wireless-threat"', ["aruba.ap", "aruba.channel"]))],
+    [(48, 4, note("**Busy** is how much of the time the channel is in use (by your clients and by anything else on it); over 70% feels slow, over 90% stalls. "
+                  "**Interference** is the part that is not your own Wi-Fi (neighbours' networks, microwaves, Bluetooth), mostly on 2.4 GHz. "
+                  "**Noise** above -85 dBm hurts. **Poor roaming**: a phone that rejoins many times, or stays on a far access point with a weak signal "
+                  "(a sticky client) while a nearer one is free. **Radar**: a 5 GHz radio on a DFS channel must leave it when radar is heard."))],
+])
+
+BOARDS["sentora-wifiwall"] = build_src("sentora-wifiwall", "Wi-Fi wall", [
+    [(8, 7, tile("Access points up", ARU, APS + " and aruba.ap_up : 1" + NOW10, UNIQ("aruba.ap"), {"type": "static", "color": GREEN})),
+     (8, 7, tile("Access points down", ARU, APS + " and aruba.ap_up : 0" + NOW10, UNIQ("aruba.ap"), LOW(1, 1))),
+     (8, 7, tile("On the Wi-Fi", ARU, CLI + NOW10, UNIQ("client.mac"), {"type": "static", "color": BLUE})),
+     (8, 7, tile("Poor connections", ARU, CLI + " and aruba.problem : true" + NOW10, UNIQ("client.mac"), LOW(1, 5))),
+     (8, 7, tile("Failed sign-ins (hour)", ARU, 'event.action : "sign-in-failed"' + HOUR, {"operation": "count"}, LOW(5, 20))),
+     (8, 7, tile("Controller CPU", ARU, 'event.action : "controller"' + NOW10, last("aruba.cpu_pct"), BUSY, fmt=PCT1))],
+    [(48, 14, tile("Access points (green up, red down; clients under it)", ARU, '(' + APS + ' or ' + RAD + ')' + NOW10, {"operation": "max", "field": "aruba.ap_up"},
+                   bands((None, 1, RED), (1, None, GREEN)), "up", INT, secondary=dict({"operation": "sum", "field": "aruba.clients"}, label="clients"),
+                   by="aruba.ap", limit=40, columns=8))],
+    [(24, 14, tile("2.4 GHz radios (how busy)", ARU, RAD + ' and aruba.band : "2.4 GHz"' + NOW10, last("aruba.util_pct"), BUSY, "busy", PCT1,
+                   secondary=dict(last("aruba.channel"), label="channel"), by="aruba.ap", limit=24, columns=4)),
+     (24, 14, tile("5 GHz radios (how busy)", ARU, RAD + ' and aruba.band : "5 GHz"' + NOW10, last("aruba.util_pct"), BUSY, "busy", PCT1,
+                   secondary=dict(last("aruba.channel"), label="channel"), by="aruba.ap", limit=24, columns=4))],
+])
+BOARDS["sentora-wifiwall"]["time_range"] = {"from": "now-1h", "to": "now"}
+
+BOARDS["sentora-switches"] = build_src("sentora-switches", "Switches", [
+    [(8, 6, tile("Switches sending", ARU, SW, UNIQ("observer.name"), {"type": "static", "color": BLUE})),
+     (8, 6, tile("Ports gone down", ARU, SW + ' and event.action : "port-down"', {"operation": "count"}, LOW(5, 20))),
+     (8, 6, tile("PoE problems", ARU, SW + ' and event.action : "poe"', {"operation": "count"}, LOW(1, 5))),
+     (8, 6, tile("Loops", ARU, SW + ' and event.action : "loop"', {"operation": "count"}, LOW(1, 1))),
+     (8, 6, tile("Admin logins", ARU, SW + ' and event.action : "admin-login"', {"operation": "count"}, {"type": "static", "color": BLUE})),
+     (8, 6, tile("Errors and worse", ARU, SW + " and log.syslog.severity.code <= 3", {"operation": "count"}, LOW(1, 10)))],
+    [(24, 13, counts("Flapping ports (down most often)", ARU, SW + ' and event.action : "port-down"', ["observer.name", "aruba.port"])),
+     (24, 13, counts("PoE problems by port", ARU, SW + ' and event.action : "poe"', ["observer.name", "aruba.port"]))],
+    [(32, 11, overtime("What the switches said", ARU, SW + ' and not event.action : "other"', [{"operation": "count", "label": "Lines"}], "event.action", 8, "bar_stacked")),
+     (16, 11, ring("By switch", ARU, SW, "observer.name", None, 10))],
+    [(16, 12, counts("Admin logins", ARU, SW + ' and event.action : ("admin-login" or "admin-logout")', ["observer.name", "user.name"])),
+     (16, 12, counts("Spanning tree and loops", ARU, SW + ' and event.action : ("stp" or "loop")', ["observer.name", "aruba.port"])),
+     (16, 12, counts("Configuration changes", ARU, SW + ' and event.action : "config-change"', ["observer.name", "user.name"]))],
+    [(48, 3, note("The switches' own syslog (AOS-CX and ArubaOS-Switch; sentora-elk-node aruba SWITCH-ADDRESS, once per switch). "
+                  "Every line is in Discover (data view Aruba) with its full text; a flapping port is often a bad cable or a device that keeps restarting."))],
+])
+BOARDS["sentora-switches"]["time_range"] = {"from": "now-7d", "to": "now"}
 
 # ---- zGod (the add-on, Log Forwarder 214+): every account's figures once an hour, the server's, what zGod did
 ZG = 'sentora.log : "zgod"'

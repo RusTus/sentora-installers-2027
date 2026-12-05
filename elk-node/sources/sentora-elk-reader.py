@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Sentora Elk node: Microsoft 365 / Entra for Kibana (the service sentora-elk-reader, its own user).
+"""Sentora Elk node: Microsoft 365 / Entra, Veeam's and Aruba's APIs for Kibana (the service sentora-elk-reader, its own user).
 
 Reads Microsoft Graph with an app the administrator registered in Entra (application permissions, read only:
 AuditLog.Read.All, Reports.Read.All, ServiceHealth.Read.All; admin consent), and writes to the data stream
@@ -24,6 +24,7 @@ import http.client
 import io
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -272,20 +273,21 @@ HEALTH = {"Success": 1.0, "Warning": 0.5, "Failed": 0.0}
 
 class PinnedHTTPS(http.client.HTTPSConnection):
     """HTTPS to a server whose certificate is known by its fingerprint (Veeam's is its own, not from an authority)."""
-    def __init__(self, host, port, pin):
+    def __init__(self, host, port, pin, who="Veeam", cmd="veeam-api"):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE  # (checked below, by fingerprint, before anything is sent)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         super().__init__(host, port, context=ctx, timeout=60)
         self.pin = pin.lower().replace(":", "")
+        self.who, self.cmd = who, cmd
 
     def connect(self):
         super().connect()
         got = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
         if got != self.pin:
             self.sock.close()
-            raise ssl.SSLError("Veeam's certificate changed (now %s): run sentora-elk-node veeam-api again to check and accept it" % got)
+            raise ssl.SSLError("%s's certificate changed (now %s): run sentora-elk-node %s again to check and accept it" % (self.who, got, self.cmd))
 
 
 def veeam_call(cfg, method, path, body=None, token=None):
@@ -364,6 +366,257 @@ def veeam(st):
     return "%d machine(s) with backups, %d job(s), %d repositor%s, %d new" % (len(newest), njobs, nrepo, "y" if nrepo == 1 else "ies", added)
 
 
+# ---- An Aruba Mobility Controller's REST API (ArubaOS 8, port 4343, its own certificate pinned when switched on; a
+# read-only management user). Every run (5 minutes): each access point (up or down), each radio (channel, how busy,
+# noise, interference, clients), each wireless client (who, where, its signal, retries, roams) and the controller's CPU.
+# The tables come as JSON with the CLI's own column headings, which differ a little between ArubaOS releases: columns
+# are found by name, loosely, and "check" lists what each command gave.
+def aruba_call(cfg, path, sid=None, body=None):
+    c = PinnedHTTPS(cfg["host"], int(cfg.get("port", 4343)), cfg["sha256"], "The Aruba controller", "aruba-api")
+    h = {"Accept": "application/json"}
+    if sid:
+        h["Cookie"] = "SESSION=" + sid
+    if body is not None:
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    c.request("POST" if body is not None else "GET", path, body=body, headers=h)
+    r = c.getresponse()
+    data = r.read(20 << 20)
+    c.close()
+    if r.status >= 400:
+        raise urllib.error.HTTPError(path.split("?")[0], r.status, r.reason, r.headers, None)
+    return json.loads(data or b"{}")
+
+
+def aruba_show(cfg, sid, command):
+    """A show command's tables (every list of rows in the answer), and its text lines."""
+    d = aruba_call(cfg, "/v1/configuration/showcommand?" + urllib.parse.urlencode({"command": command, "UIDARUBA": sid}), sid)
+    rows, text = [], []
+    for k, v in (d.items() if isinstance(d, dict) else []):
+        if k == "_data" and isinstance(v, list):
+            text += [str(x) for x in v]
+        elif k != "_meta" and isinstance(v, list):
+            rows += [x for x in v if isinstance(x, dict)]
+    return rows, text
+
+
+def col(row, *names):
+    """A column by any of its names (case, spaces and punctuation ignored)."""
+    norm = lambda x: "".join(ch for ch in str(x).lower() if ch.isalnum())
+    want = [norm(n) for n in names]
+    for k, v in row.items():
+        if norm(k) in want and v not in (None, "", "N/A"):
+            return str(v).strip()
+    return None
+
+
+def ival(v):
+    try:
+        return int(float(str(v).strip().split()[0].rstrip("%")))
+    except (ValueError, IndexError, AttributeError):
+        return None
+
+
+def band_of(text, ch=None):
+    t = str(text or "").lower()
+    if "6ghz" in t.replace(" ", "") or t.startswith("6"):
+        return "6 GHz"
+    if "5ghz" in t.replace(" ", "") or t[:1] == "a" or t.startswith("5"):
+        return "5 GHz"
+    if "2.4" in t or t[:1] in ("g", "b"):
+        return "2.4 GHz"
+    if ch:
+        return "2.4 GHz" if ch <= 14 else "5 GHz"
+    return None
+
+
+def aruba(st, say=None):
+    cfg = load(os.path.join(CONF, "aruba.json"), {})
+    if not all(cfg.get(k) for k in ("host", "user", "password", "sha256")):
+        return None
+    login = aruba_call(cfg, "/v1/api/login", body=urllib.parse.urlencode({"username": cfg["user"], "password": cfg["password"]}))
+    sid = str((login.get("_global_result") or {}).get("UIDARUBA") or "")
+    if not sid:
+        raise urllib.error.HTTPError("/v1/api/login", 401, "no session", None, None)
+    slot = int(time.time() // 300)
+    stamp = iso(now())
+    seen = {}
+    base = lambda action: {"@timestamp": stamp, "event": {"module": "aruba", "dataset": "aruba.api", "action": action},
+                           "observer": {"ip": cfg["host"], "vendor": "Aruba", "type": "wireless"}, "aruba": {"device": "controller"}, "message": action}
+    docs = []
+    try:
+        # access points: up or down
+        aps, _ = aruba_show(cfg, sid, "show ap database long")
+        if not aps:
+            aps, _ = aruba_show(cfg, sid, "show ap database")
+        seen["ap database"] = sorted(aps[0].keys()) if aps else []
+        up = {}
+        for r in aps:
+            name = col(r, "Name", "AP Name")
+            if not name:
+                continue
+            status = col(r, "Status") or ""
+            up[name] = status.lower().startswith("up")
+            d = base("ap-state")
+            d["aruba"].update({"ap": name[:64], "ap_up": 1 if up[name] else 0, "status": status.split()[0][:16] if status else "?",
+                               "ap_group": (col(r, "Group") or "")[:64], "ap_model": (col(r, "AP Type", "Type") or "")[:32]})
+            ip = col(r, "IP Address", "IP")
+            if ip and ip != "0.0.0.0":
+                d["aruba"]["ap_ip"] = ip
+            m = re.search(r"(\d+)d:(\d+)h", status)
+            if m:
+                d["aruba"]["uptime_days"] = round(int(m.group(1)) + int(m.group(2)) / 24.0, 1)
+            docs.append(("ap-%d-%s" % (slot, hashlib.sha1(name.encode()).hexdigest()[:16]), d))
+        # radios: channel, how busy, noise, interference
+        radios, _ = aruba_show(cfg, sid, "show ap radio-summary")
+        seen["radio-summary"] = sorted(radios[0].keys()) if radios else []
+        nrad = 0
+        for r in radios:
+            name = col(r, "Name", "AP Name")
+            if not name:
+                continue
+            chs = col(r, "Channel", "Chan", "Ch", "Current Channel") or ""
+            ch = ival("".join(c for c in chs if c.isdigit() or c == " ").strip() or None)
+            band = band_of(col(r, "Band", "Radio Band", "Radio"), ch)
+            d = base("radio")
+            d["aruba"].update({"ap": name[:64], "mode": (col(r, "Mode") or "")[:16]})
+            if band:
+                d["aruba"]["band"] = band
+            if ch:
+                d["aruba"]["channel"] = ch
+            nfui = col(r, "NF/U/I", "NF/CU/I")
+            if nfui and nfui.count("/") >= 2:
+                nf, u, it = (nfui.split("/") + ["", "", ""])[:3]
+                if ival(nf) is not None:
+                    d["aruba"]["noise_floor"] = -abs(ival(nf))
+                if ival(u) is not None:
+                    d["aruba"]["util_pct"] = float(ival(u))
+                if ival(it) is not None:
+                    d["aruba"]["interference_pct"] = float(ival(it))
+            for f, names in (("noise_floor", ("Noise Floor", "NF", "Noise")), ("util_pct", ("Ch Util", "CU", "Utilization", "Channel Utilization", "Util")),
+                             ("interference_pct", ("Interference", "Intf"))):
+                v = ival(col(r, *names))
+                if v is not None and f not in d["aruba"]:
+                    d["aruba"][f] = -abs(v) if f == "noise_floor" else float(v)
+            e = col(r, "EIRP/MaxEIRP", "EIRP")
+            if e:
+                try:
+                    d["aruba"]["eirp"] = float(e.split("/")[0])
+                except ValueError:
+                    pass
+            nrad += 1
+            docs.append(("radio-%d-%s" % (slot, hashlib.sha1((name + "|" + str(band) + "|" + str(ch)).encode()).hexdigest()[:16]), d))
+        # clients: the user table (who, where), the association table (which radio, how often it joined),
+        # each AP's client table (signal, retries)
+        clients = {}
+        users, _ = aruba_show(cfg, sid, "show user-table")
+        seen["user-table"] = sorted(users[0].keys()) if users else []
+        for r in users:
+            mac = (col(r, "MAC") or "").lower()
+            if len(mac) != 17:
+                continue
+            ebp = (col(r, "Essid/Bssid/Phy") or "").split("/")
+            c = clients.setdefault(mac, {})
+            c.update({k: v for k, v in {"name": col(r, "Name", "User Name"), "ip": col(r, "IP"), "role": col(r, "Role"), "ap": col(r, "AP name", "AP"),
+                                         "ssid": ebp[0] if ebp and ebp[0] else None, "bssid": ebp[1] if len(ebp) > 1 else None, "phy": ebp[2] if len(ebp) > 2 else None,
+                                         "type": col(r, "Type", "Device Type"), "host": col(r, "Host Name"), "roaming": col(r, "Roaming"),
+                                         "auth": col(r, "Auth")}.items() if v})
+        assoc, _ = aruba_show(cfg, sid, "show ap association")
+        seen["association"] = sorted(assoc[0].keys()) if assoc else []
+        for r in assoc:
+            mac = (col(r, "mac", "Client MAC") or "").lower()
+            if len(mac) != 17:
+                continue
+            c = clients.setdefault(mac, {})
+            for k, names in (("ap", ("Name", "AP name")), ("ssid", ("essid",)), ("phy", ("phy",)), ("bssid", ("bssid",)), ("assoc_count", ("num assoc",))):
+                v = col(r, *names)
+                if v and not c.get(k):
+                    c[k] = v
+        per_ap = sorted({c["ap"] for c in clients.values() if c.get("ap")})[:100]
+        seen["client-table"] = []
+        for ap in per_ap:
+            try:
+                rows, _ = aruba_show(cfg, sid, "show ap debug client-table ap-name " + ap)
+            except (urllib.error.HTTPError, OSError, ValueError):
+                continue
+            if rows and not seen["client-table"]:
+                seen["client-table"] = sorted(rows[0].keys())
+            for r in rows:
+                mac = (col(r, "MAC") or "").lower()
+                if len(mac) != 17 or mac not in clients:
+                    continue
+                c = clients[mac]
+                for k, names in (("snr", ("Last_Rx_SNR", "Rx_SNR", "SNR", "Last_ACK_SNR")), ("tx_pkts", ("Tx_Pkts",)), ("rx_pkts", ("Rx_Pkts",)),
+                                 ("tx_retries", ("Tx_Retries",)), ("tx_rate", ("Tx_Rate",)), ("rx_rate", ("Rx_Rate",)), ("health", ("Client Health (C/R)", "Client_Health", "Health"))):
+                    v = col(r, *names)
+                    if v is not None:
+                        c[k] = v
+        prev = st.get("aruba_pk", {})
+        nxt, weak = {}, 0
+        for mac, c in clients.items():
+            d = base("client")
+            d["client"] = {"mac": mac}
+            if c.get("ip") and c["ip"] != "0.0.0.0":
+                d["client"]["ip"] = c["ip"]
+            if c.get("name") and c["name"].lower() not in ("n/a", c.get("ip", "").lower()):
+                d["user"] = {"name": c["name"][:128]}
+            if c.get("host"):
+                d["host"] = {"name": c["host"][:128]}
+            a = d["aruba"]
+            for k, to in (("ap", "ap"), ("ssid", "ssid"), ("role", "role"), ("phy", "phy"), ("type", "device_type"), ("bssid", "bssid")):
+                if c.get(k):
+                    a[to] = c[k][:64]
+            b = band_of(c.get("phy"))
+            if b:
+                a["band"] = b
+            a["roamed"] = "roam" in str(c.get("roaming") or "").lower()
+            for k in ("snr", "tx_rate", "rx_rate", "assoc_count"):
+                if ival(c.get(k)) is not None:
+                    a[k] = ival(c[k])
+            h = ival(str(c.get("health") or "").split("/")[0])
+            if h is not None:
+                a["health"] = float(h)
+            tx, rx, rt = ival(c.get("tx_pkts")), ival(c.get("rx_pkts")), ival(c.get("tx_retries"))
+            if tx:
+                a["tx_retry_pct"] = round(100.0 * (rt or 0) / max(tx, 1), 1)
+            if tx is not None and rx is not None:
+                nxt[mac] = [tx, rx]
+                if mac in prev and tx + rx >= sum(prev[mac]):
+                    a["packets"] = tx + rx - sum(prev[mac])
+            if a.get("snr") is not None and a["snr"] < 20:
+                weak += 1
+            a["problem"] = bool((a.get("snr") is not None and a["snr"] < 15) or a.get("tx_retry_pct", 0) > 25)
+            docs.append(("client-%d-%s" % (slot, mac.replace(":", "")), d))
+        st["aruba_pk"] = nxt
+        # (each radio's clients: those on that AP in that band)
+        per = {}
+        for i, d in docs:
+            if i.startswith("client-"):
+                k = (d["aruba"].get("ap"), d["aruba"].get("band"))
+                per[k] = per.get(k, 0) + 1
+        for i, d in docs:
+            if i.startswith("radio-"):
+                d["aruba"]["clients"] = per.get((d["aruba"].get("ap"), d["aruba"].get("band")), 0)
+        # the controller itself
+        _, text = aruba_show(cfg, sid, "show cpuload")
+        m = re.search(r"idle\s+([\d.]+)%", " ".join(text))
+        if m:
+            d = base("controller")
+            d["aruba"]["cpu_pct"] = round(100 - float(m.group(1)), 1)
+            d["observer"]["name"] = cfg["host"]
+            docs.append(("ctl-%d" % slot, d))
+    finally:
+        try:
+            aruba_call(cfg, "/v1/api/logout?" + urllib.parse.urlencode({"UIDARUBA": sid}), sid)
+        except Exception:
+            pass
+    added = bulk(docs, "logs-aruba-default")
+    if say:
+        for k, v in seen.items():
+            say("aruba     (columns of %s: %s)" % (k, ", ".join(v)[:400] or "none"))
+    nup = sum(1 for v in up.values() if v)
+    return "%d AP(s) (%d up), %d radio(s), %d client(s) (%d with a weak signal), %d new" % (len(up), nup, nrad, len(clients), weak, added)
+
+
 def run(say=None):
     cfg = load(os.path.join(CONF, "m365.json"), {})
     st = load(os.path.join(STATE, "state.json"), {})
@@ -390,6 +643,14 @@ def run(say=None):
         out["veeam"] = "Veeam said %d %s" % (e.code, {401: "the user or password is not right", 403: "that user may not read this"}.get(e.code, ""))
     except Exception as e:
         out["veeam"] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
+    try:
+        v = aruba(st, say)
+        if v is not None:
+            out["aruba"] = v
+    except urllib.error.HTTPError as e:
+        out["aruba"] = "the controller said %d %s" % (e.code, {401: "the user or password is not right", 403: "that user may not read this"}.get(e.code, ""))
+    except Exception as e:
+        out["aruba"] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
     st["last"] = {"time": int(time.time()), "parts": out}
     save_state(st)
     if say:

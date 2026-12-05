@@ -1,0 +1,1326 @@
+{
+ "description": "Made by the Sentora Elk node installer; a copy with another name keeps your own changes (an update replaces this one).",
+ "panels": [
+  {
+   "config": {
+    "layout": "horizontal",
+    "links": [
+     {
+      "destination": "sentora-today",
+      "label": "Today",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-week",
+      "label": "Week",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-flows",
+      "label": "Flows",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-serverwall",
+      "label": "Server wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-backupwall",
+      "label": "Backup wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-netwall",
+      "label": "Network wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-secwall",
+      "label": "Security wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365wall",
+      "label": "Microsoft 365 wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-saleswall",
+      "label": "Sales wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-adwall",
+      "label": "AD wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vswall",
+      "label": "vSphere wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-overview",
+      "label": "Panel: Overview",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-attackers",
+      "label": "Attackers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-fortigate",
+      "label": "FortiGate: web",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vpn",
+      "label": "FortiGate: VPN",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-threats",
+      "label": "FortiGate: threats",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-internet",
+      "label": "Internet use",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-veeam",
+      "label": "Veeam backups",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-coverage",
+      "label": "Backup coverage",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-ad",
+      "label": "Active Directory",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vsphere",
+      "label": "vSphere",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifiwall",
+      "label": "Wi-Fi wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifi",
+      "label": "Wi-Fi",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifihealth",
+      "label": "Wi-Fi health",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-switches",
+      "label": "Switches",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365",
+      "label": "Microsoft 365",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-shop",
+      "label": "Online store",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-funnel",
+      "label": "Store funnel",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     }
+    ]
+   },
+   "grid": {
+    "h": 2,
+    "w": 48,
+    "x": 0,
+    "y": 0
+   },
+   "type": "links"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 3
+        },
+        {
+         "color": "#EB5757",
+         "gte": 3
+        }
+       ],
+       "type": "dynamic"
+      },
+      "field": "aruba.ap",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"radio\" and aruba.util_pct >= 70 and @timestamp >= \"now-10m\"",
+     "language": "kql"
+    },
+    "title": "Busy radios (over 70%)",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 0,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 70
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 70,
+         "lt": 90
+        },
+        {
+         "color": "#EB5757",
+         "gte": 90
+        }
+       ],
+       "type": "dynamic"
+      },
+      "field": "aruba.util_pct",
+      "format": {
+       "decimals": 0,
+       "suffix": "%",
+       "type": "number"
+      },
+      "label": "",
+      "operation": "average",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"radio\" and aruba.band : \"2.4 GHz\" and @timestamp >= \"now-10m\"",
+     "language": "kql"
+    },
+    "title": "2.4 GHz channel use",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 8,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 70
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 70,
+         "lt": 90
+        },
+        {
+         "color": "#EB5757",
+         "gte": 90
+        }
+       ],
+       "type": "dynamic"
+      },
+      "field": "aruba.util_pct",
+      "format": {
+       "decimals": 0,
+       "suffix": "%",
+       "type": "number"
+      },
+      "label": "",
+      "operation": "average",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"radio\" and aruba.band : \"5 GHz\" and @timestamp >= \"now-10m\"",
+     "language": "kql"
+    },
+    "title": "5 GHz channel use",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 16,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 5
+        },
+        {
+         "color": "#EB5757",
+         "gte": 5
+        }
+       ],
+       "type": "dynamic"
+      },
+      "field": "client.mac",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"client\" and aruba.problem : true and @timestamp >= \"now-10m\"",
+     "language": "kql"
+    },
+    "title": "Poor connections now",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 24,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 10
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 10,
+         "lt": 40
+        },
+        {
+         "color": "#EB5757",
+         "gte": 40
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : (\"channel-change\" or \"radar\")",
+     "language": "kql"
+    },
+    "title": "Channel changes",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 32,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "color": "#4FA3F7",
+       "type": "static"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"roam\"",
+     "language": "kql"
+    },
+    "title": "Roams",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 40,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "field": "aruba.util_pct",
+      "format": {
+       "decimals": 0,
+       "suffix": "%",
+       "type": "number"
+      },
+      "label": "Busy",
+      "operation": "max"
+     },
+     {
+      "field": "aruba.interference_pct",
+      "format": {
+       "decimals": 0,
+       "suffix": "%",
+       "type": "number"
+      },
+      "label": "Interference",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.noise_floor",
+      "format": {
+       "decimals": 0,
+       "suffix": " dBm",
+       "type": "number"
+      },
+      "label": "Noise",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.channel",
+      "label": "Channel",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.clients",
+      "label": "Clients",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.eirp",
+      "label": "Power (dBm)",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"radio\" and @timestamp >= \"now-10m\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "aruba.ap"
+      ],
+      "label": "Access point",
+      "limit": 100,
+      "operation": "terms",
+      "rank_by": {
+       "direction": "desc",
+       "metric_index": 0,
+       "type": "metric"
+      }
+     },
+     {
+      "fields": [
+       "aruba.band"
+      ],
+      "label": "Band",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Radios now (busiest first): channel, how busy, interference, noise, clients",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 13,
+    "w": 48,
+    "x": 0,
+    "y": 8
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "field": "aruba.snr",
+      "format": {
+       "decimals": 0,
+       "suffix": " dBm",
+       "type": "number"
+      },
+      "label": "Signal (SNR)",
+      "operation": "min"
+     },
+     {
+      "field": "aruba.tx_retry_pct",
+      "format": {
+       "decimals": 0,
+       "suffix": "%",
+       "type": "number"
+      },
+      "label": "Resent",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.health",
+      "format": {
+       "decimals": 0,
+       "suffix": "%",
+       "type": "number"
+      },
+      "label": "Health",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "user.name",
+      "label": "Person",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.device_type",
+      "label": "Kind",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.ap",
+      "label": "Access point",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.band",
+      "label": "Band",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.tx_rate",
+      "label": "Speed (Mbit/s)",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "aruba.assoc_count",
+      "label": "Joins",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"client\" and aruba.problem : true and @timestamp >= \"now-10m\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "client.mac"
+      ],
+      "label": "Device",
+      "limit": 50,
+      "operation": "terms",
+      "rank_by": {
+       "direction": "asc",
+       "metric_index": 0,
+       "type": "metric"
+      }
+     }
+    ],
+    "title": "Phones and laptops with a poor connection now (weak signal or many resends)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 13,
+    "w": 48,
+    "x": 0,
+    "y": 21
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "aruba.band"
+       ],
+       "label": "Band",
+       "limit": 3,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-aruba",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "aruba.util_pct",
+        "format": {
+         "decimals": 0,
+         "suffix": "%",
+         "type": "number"
+        },
+        "label": "Busy",
+        "operation": "average"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.action : \"radio\"",
+     "language": "kql"
+    },
+    "title": "Channel use by band",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 11,
+    "w": 24,
+    "x": 0,
+    "y": 34
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "aruba.band"
+       ],
+       "label": "Band",
+       "limit": 3,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-aruba",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "aruba.interference_pct",
+        "format": {
+         "decimals": 0,
+         "suffix": "%",
+         "type": "number"
+        },
+        "label": "Interference",
+        "operation": "average"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.action : \"radio\"",
+     "language": "kql"
+    },
+    "title": "Interference by band",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 11,
+    "w": 24,
+    "x": 24,
+    "y": 34
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "aruba.band"
+       ],
+       "label": "Band",
+       "limit": 3,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-aruba",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "aruba.noise_floor",
+        "format": {
+         "decimals": 0,
+         "suffix": " dBm",
+         "type": "number"
+        },
+        "label": "Noise",
+        "operation": "max"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.action : \"radio\"",
+     "language": "kql"
+    },
+    "title": "Noise floor by band (higher is worse)",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 11,
+    "w": 24,
+    "x": 0,
+    "y": 45
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "aruba.band"
+       ],
+       "label": "Band",
+       "limit": 3,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-aruba",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "aruba.snr",
+        "format": {
+         "decimals": 0,
+         "suffix": " dBm",
+         "type": "number"
+        },
+        "label": "SNR",
+        "operation": "average"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.action : \"client\"",
+     "language": "kql"
+    },
+    "title": "Signal of the clients (average SNR, by band)",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 11,
+    "w": 24,
+    "x": 24,
+    "y": 45
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"channel-change\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "aruba.ap"
+      ],
+      "label": "Access point",
+      "limit": 15,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "aruba.reason"
+      ],
+      "label": "Why",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Channel changes: where and why",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 16,
+    "x": 0,
+    "y": 56
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"interference\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "aruba.ap"
+      ],
+      "label": "Access point",
+      "limit": 15,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "aruba.band"
+      ],
+      "label": "Band",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Interference seen",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 16,
+    "x": 16,
+    "y": 56
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"radar\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "aruba.ap"
+      ],
+      "label": "Access point",
+      "limit": 15,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "aruba.channel"
+      ],
+      "label": "Channel",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Radar (DFS): the 5 GHz radio had to move",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 16,
+    "x": 32,
+    "y": 56
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : (\"connect\" or \"roam\" or \"disconnect\")",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "client.mac"
+      ],
+      "label": "Device",
+      "limit": 15,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "event.action"
+      ],
+      "label": "What",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Roaming: devices that rejoin most",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 16,
+    "x": 0,
+    "y": 68
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : (\"roam-failed\" or \"connect-failed\")",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "client.mac"
+      ],
+      "label": "Device",
+      "limit": 15,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "aruba.ap"
+      ],
+      "label": "Access point",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Failed roams and joins",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 16,
+    "x": 16,
+    "y": 68
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"weak-signal\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "aruba.ap"
+      ],
+      "label": "Access point",
+      "limit": 15,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "aruba.band"
+      ],
+      "label": "Band",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Weak-signal reports",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 16,
+    "x": 32,
+    "y": 68
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "event.action"
+       ],
+       "label": "What",
+       "limit": 2,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-aruba",
+       "type": "data_view_reference"
+      },
+      "type": "bar_stacked",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "label": "Roams",
+        "operation": "count"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.action : (\"roam\" or \"roam-failed\")",
+     "language": "kql"
+    },
+    "title": "Roams over time",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 10,
+    "w": 24,
+    "x": 0,
+    "y": 80
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-aruba",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"wireless-threat\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "aruba.ap"
+      ],
+      "label": "Access point",
+      "limit": 15,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "aruba.channel"
+      ],
+      "label": "Channel",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Wireless threats (rogue APs, spoofing, floods)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 10,
+    "w": 24,
+    "x": 24,
+    "y": 80
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "content": "**Busy** is how much of the time the channel is in use (by your clients and by anything else on it); over 70% feels slow, over 90% stalls. **Interference** is the part that is not your own Wi-Fi (neighbours' networks, microwaves, Bluetooth), mostly on 2.4 GHz. **Noise** above -85 dBm hurts. **Poor roaming**: a phone that rejoins many times, or stays on a far access point with a weak signal (a sticky client) while a nearer one is free. **Radar**: a 5 GHz radio on a DFS channel must leave it when radar is heard."
+   },
+   "grid": {
+    "h": 4,
+    "w": 48,
+    "x": 0,
+    "y": 90
+   },
+   "type": "markdown"
+  }
+ ],
+ "refresh_interval": {
+  "pause": false,
+  "value": 60000
+ },
+ "time_range": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "title": "Sentora: Wi-Fi health"
+}

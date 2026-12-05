@@ -1,0 +1,195 @@
+{
+  "index_patterns": [
+    "logs-aruba-*"
+  ],
+  "data_stream": {},
+  "priority": 250,
+  "composed_of": [
+    "logs@mappings",
+    "logs@settings",
+    "ecs@mappings"
+  ],
+  "_meta": {
+    "description": "Sentora Elk node: Aruba controllers, access points and switches (sentora-elk-node aruba, aruba-api)"
+  },
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "sentora-logs",
+      "index.number_of_replicas": 0,
+      "index.default_pipeline": "logs@default-pipeline"
+    },
+    "mappings": {
+      "properties": {
+        "aruba_kv": {
+          "type": "flattened",
+          "ignore_above": 256
+        },
+        "aruba": {
+          "properties": {
+            "aaa_profile": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "ap": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "ap_group": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "ap_ip": {
+              "type": "ip"
+            },
+            "ap_model": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "ap_up": {
+              "type": "integer"
+            },
+            "assoc_count": {
+              "type": "integer"
+            },
+            "auth_method": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "auth_server": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "band": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "bssid": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "channel": {
+              "type": "integer"
+            },
+            "channel_from": {
+              "type": "integer"
+            },
+            "clients": {
+              "type": "integer"
+            },
+            "cpu_pct": {
+              "type": "float"
+            },
+            "device": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "device_type": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "eirp": {
+              "type": "float"
+            },
+            "health": {
+              "type": "float"
+            },
+            "interference_pct": {
+              "type": "float"
+            },
+            "level": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "mem_pct": {
+              "type": "float"
+            },
+            "mode": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "msg_id": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "noise_floor": {
+              "type": "integer"
+            },
+            "os": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "packets": {
+              "type": "long"
+            },
+            "pct": {
+              "type": "float"
+            },
+            "phy": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "port": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "problem": {
+              "type": "boolean"
+            },
+            "process": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "reason": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "roam_from": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "roamed": {
+              "type": "boolean"
+            },
+            "role": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "rssi": {
+              "type": "integer"
+            },
+            "rx_rate": {
+              "type": "integer"
+            },
+            "snr": {
+              "type": "integer"
+            },
+            "ssid": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "status": {
+              "type": "keyword",
+              "ignore_above": 256
+            },
+            "tx_rate": {
+              "type": "integer"
+            },
+            "tx_retry_pct": {
+              "type": "float"
+            },
+            "uptime_days": {
+              "type": "float"
+            },
+            "util_pct": {
+              "type": "float"
+            },
+            "vlan": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        }
+      }
+    }
+  }
+}

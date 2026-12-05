@@ -43,6 +43,8 @@ class elk_alerts
                 'ad-cleared' => 'A security log was cleared', 'ad-quiet' => 'A domain controller goes quiet'),
             'VMware vSphere' => array('vsphere-host' => 'A host is red', 'vsphere-alarm' => 'A red alarm in vCenter', 'vsphere-ds' => 'A datastore fills up',
                 'vsphere-busy' => 'A host is busy', 'vsphere-snap' => 'An old snapshot', 'vsphere-quiet' => 'vCenter goes quiet'),
+            'Aruba' => array('aruba-ap' => 'An access point is down', 'aruba-guess' => 'Many failed Wi-Fi sign-ins', 'aruba-busy' => 'A Wi-Fi radio stays busy',
+                'aruba-rogue' => 'A wireless threat (rogue AP, spoofing)', 'aruba-loop' => 'A loop on a switch', 'aruba-quiet' => 'An Aruba device goes quiet'),
         );
     }
 
@@ -268,7 +270,7 @@ class elk_alerts
                 'since' => isset($a['since']) ? (int) $a['since'] : time());
         }
         $src = array();
-        foreach (array('fortigate', 'veeam', 'm365', 'windows', 'vsphere') as $k) {
+        foreach (array('fortigate', 'veeam', 'm365', 'windows', 'vsphere', 'aruba') as $k) {
             if (isset($d['sources'][$k]) && in_array($d['sources'][$k], array('on', 'off'), true)) {
                 $src[$k] = $d['sources'][$k];
             }

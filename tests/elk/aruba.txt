@@ -1,0 +1,18 @@
+<142>Dec  5 10:21:01 2026 MC7205 authmgr[4021]: <522008> <4021> <NOTI> <MC7205 10.10.0.2>  User Authentication Successful: username=jsmith MAC=a4:83:e7:11:22:33 IP=10.20.0.51 role=employee VLAN=20 AP=AP-Office-1 SSID=HEMSAW-Corp AAA profile=Corp-AAA auth method=802.1x auth server=NPS01
+<139>Dec  5 10:21:05 2026 MC7205 authmgr[4021]: <522026> <4021> <ERRS> <MC7205 10.10.0.2>  User Authentication failed. username=bob MAC=f0:18:98:aa:bb:cc IP=0.0.0.0 auth method=802.1x auth server=NPS01
+<141>Dec  5 10:21:10 2026 MC7205 stm[4022]: <501100> <4022> <NOTI> <MC7205 10.10.0.2>  |AP AP-Office-1@10.30.0.11 stm|  Assoc success @ 10:21:10.512345: a4:83:e7:11:22:33: AP 10.30.0.11-24:f2:7f:c0:11:20-AP-Office-1
+<141>Dec  5 10:21:40 2026 MC7205 stm[4022]: <501218> <4022> <NOTI> <MC7205 10.10.0.2>  |AP AP-Office-2@10.30.0.12 stm|  Station a4:83:e7:11:22:33 roamed from AP-Office-1 to AP-Office-2 band 5GHz
+<141>Dec  5 10:21:50 2026 MC7205 stm[4022]: <501080> <4022> <NOTI> <MC7205 10.10.0.2>  |AP AP-Lobby@10.30.0.13 stm|  Deauth to sta: 8c:85:90:12:34:56: Ageout AP 10.30.0.13-24:f2:7f:c0:13:30-AP-Lobby Sapcp Ageout (internal ageout)
+<140>Dec  5 10:21:55 2026 MC7205 stm[4022]: <501114> <4022> <WARN> <MC7205 10.10.0.2>  |AP AP-Lobby@10.30.0.13 stm|  Probe request rejected for 8c:85:90:12:34:56: low RSSI 8 below threshold 15 on 2.4GHz radio channel 6
+<140>Dec  5 10:22:00 2026 MC7205 sapd[2201]: <404074> <2201> <WARN> <MC7205 10.10.0.2>  |AP AP-Lobby@10.30.0.13 sapd|  ARM - Channel change from 1 to 6 on 2.4GHz radio, reason: interference
+<140>Dec  5 10:22:10 2026 MC7205 sapd[2201]: <404075> <2201> <WARN> <MC7205 10.10.0.2>  |AP AP-Warehouse@10.30.0.14 sapd|  AM: Channel 6 interference above threshold: 62% (noise floor -82 dBm) on 2.4GHz radio
+<140>Dec  5 10:22:20 2026 MC7205 sapd[2201]: <404100> <2201> <WARN> <MC7205 10.10.0.2>  |AP AP-Office-2@10.30.0.12 sapd|  Radar detected on interface wifi0, channel 52, moving to channel 36
+<139>Dec  5 10:22:30 2026 MC7205 sapm[2300]: <303086> <2300> <ERRS> <MC7205 10.10.0.2>  AP AP-Warehouse: Heartbeat lost; AP is down
+<137>Dec  5 10:22:40 2026 MC7205 wms[3011]: <126064> <3011> <ALRT> <MC7205 10.10.0.2>  Rogue AP detected: BSSID 00:11:22:33:44:55 SSID FreeWiFi channel 11 seen by AP AP-Lobby
+<141>Dec  5 10:22:50 2026 MC7205 authmgr[4021]: <522005> <4021> <NOTI> <MC7205 10.10.0.2>  MAC=a4:83:e7:11:22:33 IP=10.20.0.51 User entry deleted with reason=idle timeout
+<190>1 2026-12-05T10:23:00.123456+00:00 SW-CORE-1 intfd 1544 - - Event|403|LOG_INFO|AMM|1/1|Link status for interface 1/1/12 is down
+<190>1 2026-12-05T10:23:05.123456+00:00 SW-CORE-1 intfd 1544 - - Event|404|LOG_INFO|AMM|1/1|Link status for interface 1/1/12 is up
+<187>1 2026-12-05T10:23:10.123456+00:00 SW-CORE-1 poed 2100 - - Event|1105|LOG_ERR|AMM|1/1|Power denied for interface 1/1/20 due to insufficient power
+<190>1 2026-12-05T10:23:20.123456+00:00 SW-CORE-1 hpe-restd 3100 - - Event|4605|LOG_INFO|AMM|1/1|User admin logged in from 10.10.0.50 through SSH session
+<190>Dec  5 10:24:00 SW-FLOOR-2 00076 ports: port 12 in Trk1 is now off-line
+<189>Dec  5 10:24:30 SW-FLOOR-2 00435 ports: port 12 is Blocked by STP

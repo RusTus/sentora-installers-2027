@@ -47,10 +47,13 @@ LIMITS = {
     "backup_hours": 26,      # Veeam: a machine whose newest backup is older than this
     "repo_pct": 90,          # Veeam: a repository this full
     "ad_fail_user": 15,      # Active Directory: failed logons of one account in 15 minutes (someone guessing its password)
-    "ad_quiet_hours": 6,
+    "ad_quiet_hours": 6,     # Active Directory: a domain controller that sent nothing for this long (while it did the day before)
     "vs_ds_pct": 90,         # vSphere: a datastore this full (an outage at 97)
     "vs_host_pct": 90,       # vSphere: a host's CPU or memory this busy, on average over 15 minutes
-    "vs_snapshot_days": 7,   # vSphere: a VM snapshot older than this (snapshots grow and slow the VM)     # Active Directory: a domain controller that sent nothing for this long (while it did the day before)
+    "vs_snapshot_days": 7,   # vSphere: a VM snapshot older than this (snapshots grow and slow the VM)
+    "wifi_fail_user": 15,    # Aruba: failed Wi-Fi sign-ins of one user (or device) in 15 minutes
+    "wifi_busy_pct": 80,     # Aruba: a radio's channel this busy, on average over 15 minutes (the Wi-Fi slows for everyone on it)
+    "aruba_quiet_minutes": 60,  # Aruba: a device that sent nothing for this long (while it did the day before)
 }
 
 
@@ -298,6 +301,80 @@ def check():
     if count("logs-vsphere-*", "now-1d", []) > 0 and count("logs-vsphere-*", "now-15m", []) == 0:
         found.append(("vsphere-quiet:vcenter", "warning", "Nothing from vCenter for 15 minutes",
                       "The Elk node has read nothing from vCenter for 15 minutes. On the Elk node: journalctl -u sentora-vsphere -n 30.", "sentora-vswall"))
+
+    # Aruba (when on): an access point down, someone guessing a Wi-Fi password, a radio that stays busy, rogue APs,
+    # a loop on a switch, a device gone quiet
+    r = es("/logs-aruba-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
+        {"term": {"event.action": "ap-state"}}, {"range": {"@timestamp": {"gte": "now-15m"}}}]}},
+        "aggs": {"a": {"terms": {"field": "aruba.ap", "size": 1000}, "aggs": {"t": {"top_hits": {"size": 1, "sort": [{"@timestamp": "desc"}], "_source": ["aruba"]}}}}}})
+    api_aps = r.get("aggregations", {}).get("a", {}).get("buckets", [])
+    for b in api_aps:
+        w = (b["t"]["hits"]["hits"][0]["_source"].get("aruba") or {}) if b["t"]["hits"]["hits"] else {}
+        if w.get("ap_up") == 0:
+            found.append(("aruba-ap:" + slug(b["key"]), "outage", "Access point %s is down" % b["key"][:80],
+                          "The Aruba controller shows the access point %s as down: the people near it have no Wi-Fi (or a weaker one from "
+                          "the next AP). Look at its cable and its PoE port on the switch." % b["key"][:120], "sentora-wifiwall"))
+    if not api_aps:
+        # (without the API: an AP the controller said went down in the last 15 minutes and did not come back)
+        r = es("/logs-aruba-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
+            {"terms": {"event.action": ["ap-down", "ap-up"]}}, {"exists": {"field": "aruba.ap"}}, {"range": {"@timestamp": {"gte": "now-15m"}}}]}},
+            "aggs": {"a": {"terms": {"field": "aruba.ap", "size": 200}, "aggs": {"t": {"top_hits": {"size": 1, "sort": [{"@timestamp": "desc"}], "_source": ["event.action"]}}}}}})
+        for b in r.get("aggregations", {}).get("a", {}).get("buckets", []):
+            h = b["t"]["hits"]["hits"]
+            if h and (h[0]["_source"].get("event") or {}).get("action") == "ap-down":
+                found.append(("aruba-ap:" + slug(b["key"]), "outage", "Access point %s is down" % b["key"][:80],
+                              "The Aruba controller said the access point %s went down. Look at its cable and its PoE port on the switch." % b["key"][:120], "sentora-wifiwall"))
+    r = es("/logs-aruba-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
+        {"term": {"event.action": "sign-in-failed"}}, {"range": {"@timestamp": {"gte": "now-15m"}}}]}},
+        "aggs": {"u": {"terms": {"field": "user.name", "size": 20, "min_doc_count": int(L["wifi_fail_user"])}},
+                 "m": {"terms": {"field": "client.mac", "size": 20, "min_doc_count": int(L["wifi_fail_user"])}}}})
+    for b in r.get("aggregations", {}).get("u", {}).get("buckets", []):
+        found.append(("aruba-guess:" + slug(b["key"]), "warning", "%d failed Wi-Fi sign-ins for %s" % (b["doc_count"], b["key"][:60]),
+                      "%d failed Wi-Fi sign-ins for %s in the last 15 minutes: a phone or laptop with an old password, or someone guessing it."
+                      % (b["doc_count"], b["key"][:120]), "sentora-wifi"))
+    for b in r.get("aggregations", {}).get("m", {}).get("buckets", []):
+        found.append(("aruba-guess:" + slug(b["key"]), "warning", "%d failed Wi-Fi sign-ins from device %s" % (b["doc_count"], b["key"]),
+                      "The device %s failed to sign in to the Wi-Fi %d times in the last 15 minutes (an old saved password, or someone trying)."
+                      % (b["key"], b["doc_count"]), "sentora-wifi"))
+    r = es("/logs-aruba-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
+        {"term": {"event.action": "radio"}}, {"range": {"@timestamp": {"gte": "now-15m"}}}]}},
+        "aggs": {"a": {"multi_terms": {"terms": [{"field": "aruba.ap"}, {"field": "aruba.band"}], "size": 500},
+                       "aggs": {"u": {"avg": {"field": "aruba.util_pct"}}, "i": {"avg": {"field": "aruba.interference_pct"}}}}}})
+    for b in r.get("aggregations", {}).get("a", {}).get("buckets", []):
+        u = b["u"].get("value")
+        if isinstance(u, (int, float)) and u >= L["wifi_busy_pct"]:
+            ap, band = b["key"][0], b["key"][1]
+            i = b["i"].get("value") or 0
+            found.append(("aruba-busy:" + slug(ap + "-" + band), "warning", "%s's %s radio is %d%% busy" % (ap[:60], band, u),
+                          "The %s radio of the access point %s was %.0f%% busy on average over 15 minutes (%.0f%% of it interference): Wi-Fi there is slow. "
+                          "%s" % (band, ap[:120], u, i, "Much of it is interference (other networks, microwaves, Bluetooth): another channel may help."
+                                  if i >= 30 else "Many clients or heavy use: 5 GHz, or another access point nearby, spreads it."), "sentora-wifihealth"))
+    r = es("/logs-aruba-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
+        {"terms": {"event.action": ["wireless-threat", "loop"]}}, {"range": {"@timestamp": {"gte": "now-15m"}}}]}},
+        "aggs": {"k": {"terms": {"field": "event.action", "size": 2}, "aggs": {"o": {"terms": {"field": "observer.name", "size": 20},
+                 "aggs": {"t": {"top_hits": {"size": 1, "sort": [{"@timestamp": "desc"}], "_source": ["message"]}}}}}}}})
+    for k in r.get("aggregations", {}).get("k", {}).get("buckets", []):
+        for b in k["o"]["buckets"]:
+            msg = (b["t"]["hits"]["hits"][0]["_source"].get("message") or "")[:200] if b["t"]["hits"]["hits"] else ""
+            if k["key"] == "loop":
+                found.append(("aruba-loop:" + slug(b["key"]), "outage", "A loop on switch %s" % b["key"][:80],
+                              "The switch %s reported a loop (a cable plugged in twice, or two switches joined twice): %s" % (b["key"][:120], msg), "sentora-switches"))
+            else:
+                found.append(("aruba-rogue:" + slug(b["key"]), "warning", "Wireless threat seen by %s" % b["key"][:80],
+                              "%s reported %d wireless threat(s) in the last 15 minutes (a rogue access point, spoofing or a flood): %s"
+                              % (b["key"][:120], b["doc_count"], msg), "sentora-wifihealth"))
+    qm = int(L["aruba_quiet_minutes"])
+    r = es("/logs-aruba-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
+        {"range": {"@timestamp": {"gte": "now-1d"}}}], "must_not": [{"term": {"event.dataset": "aruba.api"}}]}},
+        "aggs": {"d": {"terms": {"field": "observer.ip", "size": 200}, "aggs": {"last": {"max": {"field": "@timestamp"}},
+                 "n": {"terms": {"field": "observer.name", "size": 1}}}}}})
+    for b in r.get("aggregations", {}).get("d", {}).get("buckets", []):
+        last = b["last"].get("value")
+        if last is not None and now - last / 1000 > qm * 60:
+            nm = b["n"]["buckets"][0]["key"] if b["n"]["buckets"] else b["key"]
+            found.append(("aruba-quiet:" + slug(b["key"]), "warning", "Nothing from %s for %d minutes" % (nm[:60], qm),
+                          "The Aruba device %s (%s) has sent no log line for over %d minutes, while it did earlier today: is it up, and does it still "
+                          "send its syslog to the Elk node (port 6519)?" % (nm[:120], b["key"], qm), "sentora-wifiwall"))
 
     # an address that attacks in more than one place (the panel, the FortiGate, Microsoft 365) within an hour
     bad = {"bool": {"should": [{"term": {"event.outcome": "failure"}}, {"prefix": {"event.action": "waf-"}},
