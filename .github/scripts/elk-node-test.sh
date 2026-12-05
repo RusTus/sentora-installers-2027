@@ -396,7 +396,7 @@ grep -q "^aruba 127.0.0.2 4 AP(s) (3 up)" "$OUT/aruba-api2.txt" && grep -q "^aru
     && [ "$(grep -c '^aruba-api *on' "$OUT/aruba-api-src.txt")" = 2 ] && ok "two controllers' APIs, each read on its own" || bad "two controllers: $(tail -4 "$OUT/aruba-api2.txt") / $(grep '^aruba' "$OUT/aruba-api-both.txt" "$OUT/aruba-api-src.txt")"
 in_box 'sentora-elk-node aruba-api off 127.0.0.2' > /dev/null 2>&1
 in_box 'sentora-elk-node sources' | grep '^aruba-api' > "$OUT/aruba-api-src.txt" 2>&1
-grep -q "on (127.0.0.1)" "$OUT/aruba-api-src.txt" && ! grep -q "127.0.0.2" "$OUT/aruba-api-src.txt" && in_box 'grep -c 127.0.0.2 /etc/sentora-elk-reader/aruba.json' | grep -q '^0$' \
+grep -q "on (127.0.0.1)" "$OUT/aruba-api-src.txt" && ! grep -q "127.0.0.2" "$OUT/aruba-api-src.txt" && ! in_box 'grep -q -F 127.0.0.2 /etc/sentora-elk-reader/aruba.json' \
     && ok "one controller taken off, the other still read" || bad "aruba-api off 127.0.0.2: $(cat "$OUT/aruba-api-src.txt")"
 [ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"client"}},{"term":{"user.name":"mjones"}},{"range":{"aruba.snr":{"lt":15}}},{"term":{"aruba.problem":true}},{"term":{"aruba.band":"2.4 GHz"}}]}}}')" -ge 1 ] \
     && ok "a phone with a weak signal and many resends is marked" || bad "the weak client was not marked"
