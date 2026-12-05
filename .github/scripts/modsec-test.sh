@@ -120,7 +120,10 @@ if command -v ausearch > /dev/null 2>&1; then
     D=$(ausearch -m avc -ts boot 2> /dev/null | grep -ciE 'fail2ban' || true)
     [ "${D:-0}" -eq 0 ] && ok "no SELinux refusals for fail2ban" || { bad "$D SELinux refusal(s) for fail2ban:"; ausearch -m avc -ts boot 2> /dev/null | grep -i fail2ban | tail -5; }
 fi
-RM=$(php modules/php_hardening/deploy/remove.run 2>&1)
+# (as the panel removes an add-on: switched off first, then remove.run inside a daemon run's lock, so a daemon
+# run from cron that is already busy can not write the jails back after them)
+ph 'global $zdbh; $zdbh->exec("UPDATE x_modules SET mo_enabled_en = \x27false\x27 WHERE mo_folder_vc = \x27php_hardening\x27");'
+RM=$(flock -w 900 /var/lib/sentora/daemon.lock php modules/php_hardening/deploy/remove.run 2>&1)
 # (fail2ban restarts after the jails are taken away: a moment before it answers again; slower now and then)
 for _ in $(seq 1 30); do [ ! -f /etc/fail2ban/jail.d/sentora-web-hardening.local ] && "$F2B" ping > /dev/null 2>&1 && break; sleep 2; done
 if [ ! -f /etc/fail2ban/jail.d/sentora-web-hardening.local ] && "$F2B" ping > /dev/null 2>&1; then
