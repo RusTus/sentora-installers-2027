@@ -526,8 +526,8 @@ Start-Sleep 5
 if ((Test-Path $msConf) -or (Code $dom '/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E') -eq '403') { throw 'Web Hardening: ModSecurity was not switched off again' }
 if ((Get-Service (PpSql "SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc = 'apache_sn'")).Status -ne 'Running') { throw 'Web Hardening: Apache does not run after ModSecurity was switched off' }
 Ok 'Web Hardening: ModSecurity switched off again: its file gone, Apache runs, the same request passes'
-# bans by hand: Windows Firewall
-function BanRule { @(Get-NetFirewallRule -DisplayName 'Sentora Web Hardening bans' -ErrorAction SilentlyContinue | ForEach-Object { ($_ | Get-NetFirewallAddressFilter).RemoteAddress }) }
+# bans by hand: Windows Firewall (the daemon replaces the rule when the list changes: one read while it does finds nothing, and the loop reads again)
+function BanRule { @(Get-NetFirewallRule -DisplayName 'Sentora Web Hardening bans' -ErrorAction SilentlyContinue | ForEach-Object { ($_ | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue).RemoteAddress }) }
 $null = WhPage 'bans' 'Ban' @{ inBanIp = '203.0.113.77'; inBanHours = '1'; inBanWhy = 'Windows test' }
 for ($i = 0; $i -lt 30 -and (BanRule) -notcontains '203.0.113.77'; $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
 $rule = @(Get-NetFirewallRule -DisplayName 'Sentora Web Hardening bans' -ErrorAction SilentlyContinue)
