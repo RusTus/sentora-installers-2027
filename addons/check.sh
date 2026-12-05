@@ -25,6 +25,10 @@ for n in "${NAMES[@]}"; do
     v=$(sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' "$src/module.xml" | head -1)
     l=$(sed -n 's:.*<latestversion>\([^<]*\)</latestversion>.*:\1:p' "sentora-repo/$n.xml" 2> /dev/null | head -1)
     [ -n "$v" ] && [ "$v" = "$l" ] || bad "$n: module.xml says version ${v:-?}, sentora-repo/$n.xml says ${l:-?} (addons/build.sh $n sets it)"
+    # (Repo Browser on Windows shows "For Linux servers only" for ostype lin: one that works there must say all)
+    o=$(sed -n 's:.*<ostype>\([^<]*\)</ostype>.*:\1:p' "sentora-repo/$n.xml" 2> /dev/null | head -1)
+    if grep -q '<windows>yes</windows>' "$src/module.xml"; then [ "$o" = all ] || bad "$n: module.xml says it works on Windows, sentora-repo/$n.xml says <ostype>${o:-?}</ostype> (should be all)"
+    else [ "$o" != all ] && [ "$o" != win ] || bad "$n: sentora-repo/$n.xml says <ostype>$o</ostype>, but module.xml has no <windows>yes</windows>"; fi
     s=$(sha256sum "$z" | cut -d' ' -f1)
     grep -qx "$s  $n.zpp" sentora-repo/SHA256SUMS || bad "$n: its line in sentora-repo/SHA256SUMS is not its SHA-256 (addons/build.sh $n puts it right)"
     [ $FAILS -eq $f0 ] && echo "  ok   $n $v"
