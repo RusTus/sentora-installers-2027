@@ -2864,7 +2864,11 @@ switch ($Do) {
         if (-not (Test-Path $list)) { throw "no list from the panel ($list)" }
         # (each line: NAME, then the other PHP versions its domains use, if any: "shop 8.4,8.3")
         $vers = @{}
+        # (first line, from 2027.115: how many PHP processes each account keeps, Apache Config's setting; the accounts
+        # the panel made follow it, one made by hand with -Processes keeps its own)
+        $wantP = $Processes
         foreach ($l in (Get-Content $list)) {
+            if ($l.Trim() -cmatch '^#processes (\d{1,2})$' -and [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le 16) { $wantP = [int]$Matches[1]; continue }
             if ($l.Trim() -cmatch '^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\s+(\d+\.\d+(?:,\d+\.\d+)*))?$') {
                 # (kept first: Version-Dir's own -match sets $Matches again)
                 $nm = $Matches[1]; $vs = if ($Matches.ContainsKey(2)) { $Matches[2] } else { '' }
@@ -2877,9 +2881,13 @@ switch ($Do) {
         foreach ($n in $want) {
             $a = $have | Where-Object { $_.name -eq $n } | Select-Object -First 1
             $wantV = @($vers[$n])
-            if (-not $a) { $a = New-Account $n $Processes $true; $a | Add-Member -NotePropertyName versions -NotePropertyValue $wantV -Force; Build $a; $changed++; continue }
+            if (-not $a) { $a = New-Account $n $wantP $true; $a | Add-Member -NotePropertyName versions -NotePropertyValue $wantV -Force; Build $a; $changed++; continue }
             $haveV = @(Get-Versions $a)
-            if (($haveV -join ',') -ne ($wantV -join ',')) {
+            if ($a.panel -and [int]$a.processes -ne $wantP) {
+                $a.processes = $wantP
+                $a | Add-Member -NotePropertyName versions -NotePropertyValue $wantV -Force
+                Build $a; $changed++
+            } elseif (($haveV -join ',') -ne ($wantV -join ',')) {
                 $a | Add-Member -NotePropertyName versions -NotePropertyValue $wantV -Force
                 Build $a; $changed++
             } elseif (-not (Get-Service "SentoraPHP-$n" -ErrorAction SilentlyContinue) -or -not (Test-Path (Join-Path $apacheCfg "$n.conf")) -or (Stale $a)) { Build $a; $changed++ }

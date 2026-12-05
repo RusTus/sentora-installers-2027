@@ -1130,7 +1130,7 @@ Ok 'FTP Config: the page shows SFTPGo, its passive ports (50000-50100) and no Pr
 try {
 $p = Page '/?module=apache_admin' $null
 if ($p.Content -match 'Unable to find requested module|Fatal error|Uncaught|Warning:') { throw 'the Apache Config page does not load' }
-if ($p.Content -match '/etc/hosts|PHP processes per account') { throw 'the Apache Config page shows Linux-only settings on Windows' }
+if ($p.Content -match '/etc/hosts|name="php_pool_children"') { throw 'the Apache Config page shows Linux-only settings on Windows' }
 function Loc($h, $path) { $ErrorActionPreference = 'Continue'; (& curl.exe -s -o NUL -w '%{http_code} %{redirect_url}' --max-time 20 -H "Host: $h" "http://127.0.0.1$path" 2>&1) -join '' }
 function SaveVhost($custom) {
     $p = Page "/?module=apache_admin&show=Vhost&id=$vid" $null
@@ -1165,6 +1165,29 @@ if ((Site $dom '/') -notmatch 'Your Sentora account is active') { throw "Apache 
 if ((Loc $dom '/sentora-every') -notmatch '^302 ') { throw 'Apache Config: the lines for every website went away with the refused line' }
 if ((Page '/?module=apache_admin' $null).Content -notmatch 'Apache did not take some settings') { throw 'Apache Config: the page does not say a line was switched off' }
 Ok 'Apache Config: a line Apache refuses is switched off (the page says so); the site and everything else stay live'
+# --- Apache Config: PHP processes per account (php_win_processes): the panel's accounts follow it (phpaccount.ps1 sync
+# rebuilds them with that many php-cgi processes and ports), then back to 3
+function WinProcs($n) {
+    $p = Page '/?module=apache_admin' $null
+    if ($p.Content -notmatch 'name="php_win_processes"') { throw 'Apache Config: the page does not offer PHP processes per account on Windows' }
+    $null = Page '/?module=apache_admin&action=UpdateApacheConfig' @{ csfr_token = (Token $p.Content); php_win_processes = "$n" }
+    RunDaemonNow
+    $got = ''
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep 3
+        $j = Get-Content "$Root\configs\php\accounts\zadmin.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+        $pc = [string](Get-Content "$Root\configs\apache\php-accounts\zadmin.conf" -Raw -ErrorAction SilentlyContinue)
+        $m = if ($pc -match '(?s)<Proxy "balancer://php-zadmin">(.*?)</Proxy>') { ([regex]::Matches($Matches[1], 'BalancerMember')).Count } else { 0 }
+        $got = "processes $($j.processes), $m in the pool"
+        if ($j -and [int]$j.processes -eq $n -and $m -eq $n -and (Site $dom '/') -match 'Your Sentora account is active') { return }
+        if ($i % 10 -eq 9) { RunDaemonNow }
+    }
+    throw "Apache Config: PHP processes per account set to $n, zadmin's PHP has $got (wanted.txt: $((Get-Content "$Root\data\sentora\phpaccounts\wanted.txt" -ErrorAction SilentlyContinue) -join ' | '))"
+}
+WinProcs 5
+Ok 'Apache Config: PHP processes per account set to 5: zadmin''s PHP was rebuilt with 5 processes, the site answers'
+WinProcs 3
+Ok 'Apache Config: PHP processes per account back to 3'
 # --- Apache Status: Apache's status page for the panel (from this server, with the key only Apache's folder holds); a
 # hosted site can not read it, neither from its PHP (no key) nor by handing its requests to it (the guard)
 $c = (Page '/?module=apache_status' $null).Content
