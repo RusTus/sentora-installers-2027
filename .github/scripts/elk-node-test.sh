@@ -387,6 +387,17 @@ for _ in $(seq 1 20); do in_box 'ss -ltn | grep -q ":4343 "' && break; sleep 1; 
 printf 'yes\naruba-test\n' | docker exec -i "$NAME" sentora-elk-node aruba-api 127.0.0.1 sentora-ro > "$OUT/aruba-api.txt" 2>&1
 grep -q "SHA-256" "$OUT/aruba-api.txt" && grep -q "4 AP(s) (3 up), 4 radio(s), 3 client(s) (1 with a weak signal)" "$OUT/aruba-api.txt" && ok "Aruba's API: fingerprint pinned; access points, radios and clients read" || bad "aruba-api: $(tail -8 "$OUT/aruba-api.txt")"
 in_box 'stat -c "%U:%G %a" /etc/sentora-elk-reader/aruba.json' | grep -q "^root:sentora-elk-reader 640$" && ok "the controller's password is root's and the reader's only" || bad "aruba.json is open"
+# a second controller (each runs its own access points): 127.0.0.2 reaches the same stand-in; both are read, and one can
+# be taken off without the other
+printf 'yes\naruba-test\n' | docker exec -i "$NAME" sentora-elk-node aruba-api 127.0.0.2 sentora-ro > "$OUT/aruba-api2.txt" 2>&1
+in_box 'sentora-elk-node sources' > "$OUT/aruba-api-src.txt" 2>&1
+in_box 'runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check' > "$OUT/aruba-api-both.txt" 2>&1
+grep -q "^aruba 127.0.0.2 4 AP(s) (3 up)" "$OUT/aruba-api2.txt" && grep -q "^aruba 127.0.0.1 4 AP(s)" "$OUT/aruba-api-both.txt" && grep -q "^aruba 127.0.0.2 4 AP(s)" "$OUT/aruba-api-both.txt" \
+    && [ "$(grep -c '^aruba-api *on' "$OUT/aruba-api-src.txt")" = 2 ] && ok "two controllers' APIs, each read on its own" || bad "two controllers: $(tail -4 "$OUT/aruba-api2.txt") / $(grep '^aruba' "$OUT/aruba-api-both.txt" "$OUT/aruba-api-src.txt")"
+in_box 'sentora-elk-node aruba-api off 127.0.0.2' > /dev/null 2>&1
+in_box 'sentora-elk-node sources' | grep '^aruba-api' > "$OUT/aruba-api-src.txt" 2>&1
+grep -q "on (127.0.0.1)" "$OUT/aruba-api-src.txt" && ! grep -q "127.0.0.2" "$OUT/aruba-api-src.txt" && in_box 'grep -c 127.0.0.2 /etc/sentora-elk-reader/aruba.json' | grep -q '^0$' \
+    && ok "one controller taken off, the other still read" || bad "aruba-api off 127.0.0.2: $(cat "$OUT/aruba-api-src.txt")"
 [ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"client"}},{"term":{"user.name":"mjones"}},{"range":{"aruba.snr":{"lt":15}}},{"term":{"aruba.problem":true}},{"term":{"aruba.band":"2.4 GHz"}}]}}}')" -ge 1 ] \
     && ok "a phone with a weak signal and many resends is marked" || bad "the weak client was not marked"
 [ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"radio"}},{"term":{"aruba.ap":"AP-Lobby"}},{"term":{"aruba.util_pct":81}},{"term":{"aruba.interference_pct":62}},{"term":{"aruba.noise_floor":-82}},{"term":{"aruba.clients":1}}]}}}')" -ge 1 ] \

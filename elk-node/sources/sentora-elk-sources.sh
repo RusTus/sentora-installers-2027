@@ -16,8 +16,10 @@
 #   sentora-elk-node aruba ADDRESS [udp]   an Aruba device (the Mobility Controller, or a switch; run once for each):
 #                                        its syslog over TLS on 6519 (or UDP 6519 for one that can not do TLS), from ADDRESS only
 #   sentora-elk-node aruba off [ADDRESS]   stop taking that device (or all of them)
-#   sentora-elk-node aruba-api ADDRESS USER   the Mobility Controller's REST API (a read-only user), every 5 minutes:
-#                                        access points, radios (channel, how busy, noise), each phone's signal and retries
+#   sentora-elk-node aruba-api ADDRESS USER   a Mobility Controller's REST API (a read-only user), every 5 minutes (run once
+#                                        for each controller): access points, radios (channel, how busy, noise), each
+#                                        phone's signal and retries
+#   sentora-elk-node aruba-api off [ADDRESS]   stop reading that controller (or all of them)
 #   sentora-elk-node SOURCE off          stop taking it (what came in stays until the keeping time ends)
 #   sentora-elk-node sources             what is on, and when each last sent something
 #
@@ -485,7 +487,29 @@ case "${1:-sources}" in
         say "Then: sentora-elk-node sources   (each device is listed with when it last sent something)" ;;
     aruba-api)
         a=${2:-}; u=${3:-}
-        if [ "$a" = off ]; then rm -f "$SRC/aruba-api"; install -m 640 -o root -g sentora-elk-reader /dev/null /etc/sentora-elk-reader/aruba.json; publish; reader; say "The Aruba controller's API is no longer read."; exit 0; fi
+        # (/etc/sentora-elk-reader/aruba.json: {"controllers": [...]}, one per controller; the first version's single
+        # controller is read as one; $SRC/aruba-api: "ADDRESS USER", one line per controller)
+        AJ=/etc/sentora-elk-reader/aruba.json
+        aj_write() { # python that turns the old list into the new one (reads $AJ, writes $AJ.new)
+            python3 -I -c "$1" "$AJ" "${@:2}" > "$AJ.new" || { rm -f "$AJ.new"; say "Could not write $AJ."; exit 1; }
+            chown root:sentora-elk-reader "$AJ.new"; chmod 640 "$AJ.new"; mv "$AJ.new" "$AJ"
+        }
+        AJ_LOAD='import json,sys
+try: c = json.load(open(sys.argv[1]))
+except Exception: c = {}
+l = c.get("controllers") if isinstance(c, dict) and isinstance(c.get("controllers"), list) else ([c] if isinstance(c, dict) and c.get("host") else [])
+'
+        if [ "$a" = off ]; then
+            b=${3:-}
+            if [ -n "$b" ]; then
+                aj_write "$AJ_LOAD"'print(json.dumps({"controllers": [x for x in l if x.get("host") != sys.argv[2]]}))' "$b"
+                awk -v b="$b" '$1 != b' "$SRC/aruba-api" > "$SRC/aruba-api.new" 2> /dev/null; mv "$SRC/aruba-api.new" "$SRC/aruba-api"
+                [ -s "$SRC/aruba-api" ] || rm -f "$SRC/aruba-api"
+            else
+                rm -f "$SRC/aruba-api"; aj_write 'print("{\"controllers\": []}")'
+            fi
+            publish; reader; say "The Aruba controller${b:+ $b}'s API is no longer read."; exit 0
+        fi
         ip_ok "$a" && [[ "$u" =~ ^[A-Za-z0-9._@\\-]{1,64}$ ]] || { say "sentora-elk-node aruba-api CONTROLLER-ADDRESS USER   (a read-only user: on the controller, mgmt-user USER read-only)"; exit 2; }
         # the controller's own certificate: its fingerprint is shown once, to check, and then only that one is accepted
         fp=$(timeout 15 openssl s_client -connect "$a:4343" -servername "$a" < /dev/null 2> /dev/null | openssl x509 -outform DER 2> /dev/null | sha256sum | cut -d' ' -f1)
@@ -497,15 +521,17 @@ case "${1:-sources}" in
         [ "$ans" = yes ] || { say "Not accepted; nothing was changed."; exit 1; }
         read -r -s -p "The password of $u: " vpw; echo
         [ -n "$vpw" ] && [ ${#vpw} -le 200 ] && [[ "$vpw" != *$'\n'* ]] || { say "That password can not be used here."; exit 2; }
-        python3 -I -c 'import json,sys; print(json.dumps({"host": sys.argv[1], "port": 4343, "user": sys.argv[2], "password": sys.argv[3], "sha256": sys.argv[4]}))' "$a" "$u" "$vpw" "$fp" > /etc/sentora-elk-reader/aruba.json.new
+        # (added to the controllers already read, or in place of this one's earlier entry; the password goes through
+        # standard input, not the command line)
+        printf '%s' "$vpw" | aj_write "$AJ_LOAD"'l = [x for x in l if x.get("host") != sys.argv[2]]
+l.append({"host": sys.argv[2], "port": 4343, "user": sys.argv[3], "password": sys.stdin.read(), "sha256": sys.argv[4]})
+print(json.dumps({"controllers": l}))' "$a" "$u" "$fp" || exit 1
         unset vpw
-        chown root:sentora-elk-reader /etc/sentora-elk-reader/aruba.json.new; chmod 640 /etc/sentora-elk-reader/aruba.json.new
-        mv /etc/sentora-elk-reader/aruba.json.new /etc/sentora-elk-reader/aruba.json
-        echo "$a $u" > "$SRC/aruba-api"
+        touch "$SRC/aruba-api"; awk -v b="$a" '$1 != b' "$SRC/aruba-api" > "$SRC/aruba-api.new"; echo "$a $u" >> "$SRC/aruba-api.new"; mv "$SRC/aruba-api.new" "$SRC/aruba-api"
         publish
         reader
         sleep 3
-        runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check | grep -E "^aruba" ;;
+        runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check | grep -E "^aruba $a " ;;
     sources)
         for s in fortigate veeam m365; do
             if [ -s "$SRC/$s" ]; then
@@ -535,7 +561,9 @@ case "${1:-sources}" in
                 printf '%-10s on (%s, %s)   last: %s\n' "aruba" "$d" "$how" "${last:-nothing yet}"
             done < "$SRC/aruba"
         else printf '%-10s off\n' "aruba"; fi
-        if [ -s "$SRC/aruba-api" ]; then printf '%-10s on (%s)   access points, radios and clients, read every 5 minutes\n' "aruba-api" "$(cut -d' ' -f1 "$SRC/aruba-api")"; else printf '%-10s off\n' "aruba-api"; fi ;;
+        if [ -s "$SRC/aruba-api" ]; then
+            while read -r a _; do [ -n "$a" ] && printf '%-10s on (%s)   access points, radios and clients, read every 5 minutes\n' "aruba-api" "$a"; done < "$SRC/aruba-api"
+        else printf '%-10s off\n' "aruba-api"; fi ;;
     refresh)
         # (the installer's --update: the newest pipelines and settings for what is on)
         apply > /dev/null ;;

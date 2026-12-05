@@ -429,10 +429,17 @@ def band_of(text, ch=None):
     return None
 
 
-def aruba(st, say=None):
-    cfg = load(os.path.join(CONF, "aruba.json"), {})
-    if not all(cfg.get(k) for k in ("host", "user", "password", "sha256")):
-        return None
+def aruba_controllers():
+    """The controllers to read (aruba.json: {"controllers": [...]}; a single controller's object, as the first version
+    wrote it, is one controller), each with host, port, user, password and its certificate's SHA-256."""
+    c = load(os.path.join(CONF, "aruba.json"), {})
+    lst = c.get("controllers") if isinstance(c, dict) and isinstance(c.get("controllers"), list) else [c]
+    return [x for x in lst if isinstance(x, dict) and all(x.get(k) for k in ("host", "user", "password", "sha256"))]
+
+
+def aruba(st, cfg, say=None):
+    """One controller: its access points, radios, clients and itself, as documents for this 5-minute slot."""
+    hk = hashlib.sha1(cfg["host"].encode()).hexdigest()[:8]
     login = aruba_call(cfg, "/v1/api/login", body=urllib.parse.urlencode({"username": cfg["user"], "password": cfg["password"]}))
     sid = str((login.get("_global_result") or {}).get("UIDARUBA") or "")
     if not sid:
@@ -465,7 +472,7 @@ def aruba(st, say=None):
             m = re.search(r"(\d+)d:(\d+)h", status)
             if m:
                 d["aruba"]["uptime_days"] = round(int(m.group(1)) + int(m.group(2)) / 24.0, 1)
-            docs.append(("ap-%d-%s" % (slot, hashlib.sha1(name.encode()).hexdigest()[:16]), d))
+            docs.append(("ap-%d-%s-%s" % (slot, hk, hashlib.sha1(name.encode()).hexdigest()[:16]), d))
         # radios: channel, how busy, noise, interference
         radios, _ = aruba_show(cfg, sid, "show ap radio-summary")
         seen["radio-summary"] = sorted(radios[0].keys()) if radios else []
@@ -504,7 +511,7 @@ def aruba(st, say=None):
                 except ValueError:
                     pass
             nrad += 1
-            docs.append(("radio-%d-%s" % (slot, hashlib.sha1((name + "|" + str(band) + "|" + str(ch)).encode()).hexdigest()[:16]), d))
+            docs.append(("radio-%d-%s-%s" % (slot, hk, hashlib.sha1((name + "|" + str(band) + "|" + str(ch)).encode()).hexdigest()[:16]), d))
         # clients: the user table (who, where), the association table (which radio, how often it joined),
         # each AP's client table (signal, retries)
         clients = {}
@@ -550,7 +557,7 @@ def aruba(st, say=None):
                     v = col(r, *names)
                     if v is not None:
                         c[k] = v
-        prev = st.get("aruba_pk", {})
+        prev = st.setdefault("aruba_pk_by", {}).get(cfg["host"], {})
         nxt, weak = {}, 0
         for mac, c in clients.items():
             d = base("client")
@@ -586,7 +593,7 @@ def aruba(st, say=None):
                 weak += 1
             a["problem"] = bool((a.get("snr") is not None and a["snr"] < 15) or a.get("tx_retry_pct", 0) > 25)
             docs.append(("client-%d-%s" % (slot, mac.replace(":", "")), d))
-        st["aruba_pk"] = nxt
+        st["aruba_pk_by"][cfg["host"]] = nxt
         # (each radio's clients: those on that AP in that band)
         per = {}
         for i, d in docs:
@@ -603,7 +610,7 @@ def aruba(st, say=None):
             d = base("controller")
             d["aruba"]["cpu_pct"] = round(100 - float(m.group(1)), 1)
             d["observer"]["name"] = cfg["host"]
-            docs.append(("ctl-%d" % slot, d))
+            docs.append(("ctl-%d-%s" % (slot, hk), d))
     finally:
         try:
             aruba_call(cfg, "/v1/api/logout?" + urllib.parse.urlencode({"UIDARUBA": sid}), sid)
@@ -612,7 +619,7 @@ def aruba(st, say=None):
     added = bulk(docs, "logs-aruba-default")
     if say:
         for k, v in seen.items():
-            say("aruba     (columns of %s: %s)" % (k, ", ".join(v)[:400] or "none"))
+            say("aruba %s (columns of %s: %s)" % (cfg["host"], k, ", ".join(v)[:400] or "none"))
     nup = sum(1 for v in up.values() if v)
     return "%d AP(s) (%d up), %d radio(s), %d client(s) (%d with a weak signal), %d new" % (len(up), nup, nrad, len(clients), weak, added)
 
@@ -643,14 +650,16 @@ def run(say=None):
         out["veeam"] = "Veeam said %d %s" % (e.code, {401: "the user or password is not right", 403: "that user may not read this"}.get(e.code, ""))
     except Exception as e:
         out["veeam"] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
-    try:
-        v = aruba(st, say)
-        if v is not None:
-            out["aruba"] = v
-    except urllib.error.HTTPError as e:
-        out["aruba"] = "the controller said %d %s" % (e.code, {401: "the user or password is not right", 403: "that user may not read this"}.get(e.code, ""))
-    except Exception as e:
-        out["aruba"] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
+    # (each Aruba controller on its own: one that does not answer does not stop the others)
+    st.pop("aruba_pk", None)
+    for cfg in aruba_controllers():
+        k = "aruba " + cfg["host"]
+        try:
+            out[k] = aruba(st, cfg, say)
+        except urllib.error.HTTPError as e:
+            out[k] = "the controller said %d %s" % (e.code, {401: "the user or password is not right", 403: "that user may not read this"}.get(e.code, ""))
+        except Exception as e:
+            out[k] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
     st["last"] = {"time": int(time.time()), "parts": out}
     save_state(st)
     if say:
