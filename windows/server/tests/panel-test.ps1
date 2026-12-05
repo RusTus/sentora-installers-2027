@@ -533,7 +533,12 @@ for ($i = 0; $i -lt 30 -and (BanRule) -notcontains '203.0.113.77'; $i++) { Start
 $rule = @(Get-NetFirewallRule -DisplayName 'Sentora Web Hardening bans' -ErrorAction SilentlyContinue)
 if ((BanRule) -notcontains '203.0.113.77' -or $rule[0].Action -ne 'Block' -or $rule[0].Direction -ne 'Inbound' -or $rule[0].Enabled -ne 'True') { throw "Web Hardening: the ban by hand is not a block rule in Windows Firewall ($((BanRule) -join ', ')) ($(WhDaemonLog))" }
 $c = (Page '/?module=php_hardening&tab=bans' $null).Content
-if ($c -notmatch '203\.0\.113\.77' -or $c -notmatch 'Windows Firewall (on|off)' -or $c -match 'fail2ban') { throw 'Web Hardening: the Bans page does not show the ban the Windows way' }
+# (the add-on's own part: the module's description above it names fail2ban for Linux panels)
+$i = $c.IndexOf('ph-pagetabs'); $c = if ($i -ge 0) { $c.Substring($i) } else { '' }
+if ($c -notmatch '203\.0\.113\.77' -or $c -notmatch 'Windows Firewall (on|off)' -or $c -match 'fail2ban') {
+    $tx = ($c -replace '(?s)<script.*?</script>', ' ' -replace '<[^>]+>', ' ' -replace '\s+', ' ')
+    throw "Web Hardening: the Bans page does not show the ban the Windows way (address shown: $($c -match '203\.0\.113\.77'); Windows Firewall shown: $($c -match 'Windows Firewall (on|off)'); fail2ban named: $($c -match 'fail2ban')): $($tx.Substring(0, [Math]::Min(500, $tx.Length)))"
+}
 $null = WhPage 'bans' 'Unban' @{ inUnban = '203.0.113.77' }
 for ($i = 0; $i -lt 30 -and (BanRule) -contains '203.0.113.77'; $i++) { Start-Sleep 3; if ($i % 10 -eq 9) { RunDaemonNow } }
 if ((BanRule) -contains '203.0.113.77') { throw 'Web Hardening: Unban did not take the address out of Windows Firewall' }
