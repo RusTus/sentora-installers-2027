@@ -1000,3 +1000,4 @@ Ubuntu's updates cover PHP 8.5, Apache, MySQL, Postfix, Dovecot, BIND, ProFTPD, 
 - Windows: Server Monitor's Hardening card with Windows' own checks (firewall, ports that must stay on this server, Remote Desktop, SMB1, accounts and passwords, updates, Defender, time, TLS, the settings folder, ModSecurity, backups, BitLocker), hourly and with Run the check now
 - Log Forwarder 218: works on Windows. A task of its own (SYSTEM, every minute) follows the logs and sends them over TLS, to your log servers and to the Elk node (queue while a receiver is away); Stalwart, SFTPGo and CoreDNS logs offered there
 - Windows: Apache Config's "PHP processes per account" (1 to 16, 3 by default): phpaccount.ps1 sync rebuilds the panel's hosting accounts with that many PHP processes
+- Server Monitor and Backup Config (Restore) fit a phone: their chart and restore boxes no longer ask for more width than a 390 px screen has
