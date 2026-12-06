@@ -2057,7 +2057,8 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
     if (-not $rs -or $rs.result -ne 'ok') { throw "Restore the whole panel: it did not finish well (state: $($rs | ConvertTo-Json -Compress); $rlog)" }
     $env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
     $mailNow = (& $my --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT ac_email_vc FROM sentora_core.x_accounts WHERE ac_user_vc='zadmin'") -join ''
-    $pathNow = (& $my --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc='offsite_path'") -join ''
+    # (-r: the mysql tool writes a \ as \\ otherwise)
+    $pathNow = (& $my --protocol=TCP -h 127.0.0.1 -u root -N -r -e "SELECT so_value_tx FROM sentora_core.x_settings WHERE so_name_vc='offsite_path'") -join ''
     Remove-Item Env:\MYSQL_PWD
     if ($mailNow -ne $mailWas) { throw "Restore the whole panel: zadmin's e-mail address is $mailNow, not $mailWas as at the backup" }
     if ($pathNow -ne $ob) { throw "Restore the whole panel: the off-server folder is $pathNow, not this server's $ob" }
