@@ -1617,7 +1617,8 @@ if (Get-Service Stalwart -ErrorAction SilentlyContinue) {
     function MailTo($to, $subject) {
         # (as another mail server would: a real domain in EHLO, STARTTLS when offered; .NET's own sender says only the
         # computer's name, which Stalwart rightly refuses)
-        $py = "import smtplib,ssl,sys`ns=smtplib.SMTP('127.0.0.1',25,local_hostname='outside.example',timeout=30)`ns.ehlo()`nif s.has_extn('starttls'):`n    s.starttls(context=ssl._create_unverified_context()); s.ehlo()`ns.sendmail('tester@outside.example',[sys.argv[1]],'From: tester@outside.example\r\nTo: '+sys.argv[1]+'\r\nSubject: '+sys.argv[2]+'\r\n\r\nWindows panel test\r\n')`ns.quit()"
+        # (with a Date and a Message-ID, as every real mail program sends: without them the spam rules count it as spam)
+        $py = "import smtplib,ssl,sys,email.utils`ns=smtplib.SMTP('127.0.0.1',25,local_hostname='outside.example',timeout=30)`ns.ehlo()`nif s.has_extn('starttls'):`n    s.starttls(context=ssl._create_unverified_context()); s.ehlo()`ns.sendmail('tester@outside.example',[sys.argv[1]],'From: tester@outside.example\r\nTo: '+sys.argv[1]+'\r\nDate: '+email.utils.formatdate()+'\r\nMessage-ID: '+email.utils.make_msgid(domain='outside.example')+'\r\nSubject: '+sys.argv[2]+'\r\n\r\nWindows panel test\r\n')`ns.quit()"
         $ErrorActionPreference = 'Continue'
         $o = (& python -c $py $to $subject 2>&1) -join ' '
         $ErrorActionPreference = 'Stop'
@@ -1997,10 +1998,15 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
             $null = $rd.ReadLine(); $script:n3 = 0
             function Cmd3($line) { $script:n3++; $tag = "u$script:n3"; $wr.WriteLine("$tag $line"); $all = @(); do { $l = $rd.ReadLine(); $all += $l } while ($l -and $l -notmatch "^$tag "); return ,$all }
             $null = Cmd3 ('LOGIN "' + $user + '" "' + $pass + '"')
-            $null = Cmd3 'SELECT INBOX'
-            $ids = @(((Cmd3 ('SEARCH SUBJECT "' + $subject + '"')) | Where-Object { $_ -match '^\* SEARCH' }) -replace '^\* SEARCH\s*', '' -split '\s+' | Where-Object { $_ })
-            if ($Delete -and $ids) { $null = Cmd3 ('STORE ' + ($ids -join ',') + ' +FLAGS (\Deleted)'); $null = Cmd3 'EXPUNGE' }
-            return $ids.Count
+            # (the inbox and the junk folder: where it lands is the spam rules' choice, not what this checks)
+            $count = 0
+            foreach ($box in @('INBOX', '"Junk Mail"')) {
+                if ((Cmd3 "SELECT $box")[-1] -notmatch '^u\d+ OK') { continue }
+                $ids = @(((Cmd3 ('SEARCH SUBJECT "' + $subject + '"')) | Where-Object { $_ -match '^\* SEARCH' }) -replace '^\* SEARCH\s*', '' -split '\s+' | Where-Object { $_ })
+                if ($Delete -and $ids) { $null = Cmd3 ('STORE ' + ($ids -join ',') + ' +FLAGS (\Deleted)'); $null = Cmd3 'EXPUNGE' }
+                $count += $ids.Count
+            }
+            return $count
         } finally { $c.Close() }
     }
     $rsubj = "Restore-me-$n"
