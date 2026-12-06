@@ -2053,7 +2053,7 @@ except smtplib.SMTPDataError as e: print('VIRUS refused',e.smtp_code)
     $p = Page "/?module=backup_admin&action=RestoreFull&snap=$($snapM.server)/$($snapM.date)" @{ csfr_token = (Token $c); inServer = $snapM.server; inDate = $snapM.date; inConfirm = 'RESTORE' }
     $rs = $null
     for ($i = 0; $i -lt 200; $i++) { Start-Sleep 3; try { $rs = Get-Content $rsFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $rs = $null }; if ($rs -and -not $rs.running -and [int64]$rs.finished -ge $t4) { break } }
-    $rlog = "log: $((Get-Content "$Root\logs\panel\panel-restore.log" -Tail 12 -ErrorAction SilentlyContinue) -join ' / ')"
+    $rlog = "log: $((Get-Content "$Root\logs\panel\panel-restore.log" -Tail 12 -ErrorAction SilentlyContinue) -join ' / '); daemon: $((Get-Content "$Root\logs\panel\panel-restore-daemon.log" -ErrorAction SilentlyContinue | Select-String 'Fatal|Warning|error|fail' | Select-Object -Last 6) -join ' / ')"
     if (-not $rs -or $rs.result -ne 'ok') { throw "Restore the whole panel: it did not finish well (state: $($rs | ConvertTo-Json -Compress); $rlog)" }
     $env:MYSQL_PWD = (Get-Content "$Root\configs\mysql\root-password.txt" -Raw).Trim()
     $mailNow = (& $my --protocol=TCP -h 127.0.0.1 -u root -N -e "SELECT ac_email_vc FROM sentora_core.x_accounts WHERE ac_user_vc='zadmin'") -join ''
