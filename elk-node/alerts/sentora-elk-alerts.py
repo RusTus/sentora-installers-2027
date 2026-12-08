@@ -54,6 +54,21 @@ LIMITS = {
     "wifi_fail_user": 15,    # Aruba: failed Wi-Fi sign-ins of one user (or device) in 15 minutes
     "wifi_busy_pct": 80,     # Aruba: a radio's channel this busy, on average over 15 minutes (the Wi-Fi slows for everyone on it)
     "aruba_quiet_minutes": 60,  # Aruba: a device that sent nothing for this long (while it did the day before)
+    "vpn_new_days": 30,      # VPN: a country (or address) not used by that person in this many days counts as new
+    "vpn_dormant_days": 90,  # VPN: a person with no VPN login for this long (or ever) who logs in
+    "vpn_guess_fails": 5,    # VPN: failed logins of the same person in the hour before a login that worked
+    "office_risk": 2,        # Microsoft 365: a sign-in that worked with Entra's risk at least 1 low, 2 medium, 3 high
+}
+# Lists for this company (each optional, empty = that check is off), set with sentora-elk-node alerts set NAME VALUE...
+WATCH = {
+    "countries": [],         # where people sign in from (VPN, Microsoft 365), e.g. US IN: a login from elsewhere alerts
+    "vpn_skip": [],          # VPN: remote addresses that are not people (another site's IPsec peer)
+    "vpn_new_ip_skip": [],   # VPN: countries where a person's address changes all the time (a new address there is not news)
+    "off_hours": [],         # VPN: e.g. 23 5 America/Chicago US: a login between 23:00 and 05:00 there, from the US
+    "home_nets": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"],  # the own networks (an admin login from outside matters more)
+    "ad_groups": [],         # Active Directory: groups besides the admin groups whose new members alert (e.g. the VPN group)
+    "ad_accounts": [],       # Active Directory: accounts whose password reset alerts (service and admin accounts)
+    "ad_skip": [],           # Active Directory: account names not counted for failed logons (wildcards, e.g. device accounts)
 }
 
 
@@ -74,6 +89,110 @@ def limits():
     except (OSError, ValueError):
         pass
     return out
+
+
+def watch():
+    out = {k: list(v) for k, v in WATCH.items()}
+    try:
+        with open(os.path.join(CONF, "watch.json")) as f:
+            mine = json.load(f)
+        for k, v in mine.items() if isinstance(mine, dict) else ():
+            if k in out and isinstance(v, list) and all(isinstance(x, str) and 0 < len(x) <= 200 for x in v):
+                out[k] = v[:200]
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def settings_set(name, values):
+    """sentora-elk-node alerts set NAME VALUE... (as root): a limit (one number) or a list (none = empty)."""
+    if name in LIMITS:
+        if len(values) != 1:
+            sys.exit("A limit takes one number: sentora-elk-node alerts set %s %s" % (name, LIMITS[name]))
+        try:
+            v = float(values[0])
+        except ValueError:
+            sys.exit("Not a number: " + values[0])
+        if not 0 < v < 1e7:
+            sys.exit("Out of range: " + values[0])
+        path, kind = os.path.join(CONF, "limits.json"), (int(v) if v == int(v) else v)
+    elif name in WATCH:
+        bad = [x for x in values if not 0 < len(x) <= 200 or any(c in x for c in "\"'\\\n\r\t")]
+        if bad or len(values) > 200:
+            sys.exit("Not a value it takes: " + " ".join(bad[:3]))
+        if name in ("countries", "vpn_new_ip_skip"):
+            values = [x.upper() for x in values]
+            if any(len(x) != 2 or not x.isalpha() for x in values):
+                sys.exit("Countries are two letters each (ISO), e.g. US IN")
+        if name == "off_hours" and values:
+            if len(values) < 3 or not (values[0].isdigit() and values[1].isdigit() and int(values[0]) < 24 and int(values[1]) < 24):
+                sys.exit("off_hours: FROM TO TIMEZONE [COUNTRY...], e.g. 23 5 America/Chicago US")
+            try:
+                from zoneinfo import ZoneInfo
+                ZoneInfo(values[2])
+            except Exception:
+                sys.exit("Not a time zone: " + values[2])
+            values = values[:3] + [x.upper() for x in values[3:]]
+        if name in ("vpn_skip", "home_nets"):
+            import ipaddress
+            for x in values:
+                try:
+                    ipaddress.ip_network(x, strict=False)
+                except ValueError:
+                    sys.exit("Not an address or network: " + x)
+        path, kind = os.path.join(CONF, "watch.json"), values
+    else:
+        sys.exit("No such setting: %s (limits: %s; lists: %s)" % (name, " ".join(LIMITS), " ".join(WATCH)))
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    d[name] = kind
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(d, f, indent=1)
+    os.chmod(tmp, 0o640)
+    try:
+        import grp
+        os.chown(tmp, 0, grp.getgrnam("sentora-elk-alerts").gr_gid)
+    except (KeyError, PermissionError):
+        pass
+    os.replace(tmp, path)
+    print("%s = %s" % (name, " ".join(kind) if isinstance(kind, list) else kind))
+
+
+def settings_show():
+    L, W = limits(), watch()
+    for k in LIMITS:
+        print("%-20s %s" % (k, L[k]))
+    for k in WATCH:
+        print("%-20s %s" % (k, " ".join(W[k]) or "(empty: off)"))
+
+
+def search(index, body):
+    return es("/" + index + "/_search?ignore_unavailable=true&allow_no_indices=true", body)
+
+
+def at_utc(ts):
+    """2026-12-08T04:12:00.000Z -> 2026-12-08 04:12 UTC"""
+    return str(ts or "")[:16].replace("T", " ") + " UTC"
+
+
+def in_nets(ip, nets):
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return False
+    for n in nets:
+        try:
+            if a in ipaddress.ip_network(n, strict=False):
+                return True
+        except ValueError:
+            pass
+    return False
 
 
 def es(path, body):
@@ -117,7 +236,7 @@ def per_panel(index, since, filters, must_not=()):
 
 
 def check():
-    L = limits()
+    L, W = limits(), watch()
     found = []  # (id, level, title, text, board)
 
     # websites down: the last N checks of a website all failed
@@ -193,10 +312,24 @@ def check():
                        "aggs": {"t": {"top_hits": {"size": 1, "sort": [{"@timestamp": "desc"}], "_source": ["veeam_job.result", "message", "observer.name"]}}}}}})
     for b in r.get("aggregations", {}).get("j", {}).get("buckets", []):
         h = b["t"]["hits"]["hits"][0]["_source"] if b["t"]["hits"]["hits"] else {}
-        if (h.get("veeam_job") or {}).get("result") == "Failed":
+        res = (h.get("veeam_job") or {}).get("result")
+        if res == "Failed":
             found.append(("veeam:" + slug(b["key"]), "outage", "Veeam: " + b["key"][:80] + " failed",
                           "The last run of the Veeam job %s on %s failed: %s" % (b["key"][:120], h.get("observer", {}).get("name", "?"), str(h.get("message", ""))[:300]),
                           "sentora-veeam"))
+        elif res != "Success":
+            found.append(("veeam:" + slug(b["key"]), "warning", "Veeam: " + b["key"][:80] + " ended with " + str(res or "no result"),
+                          "The last run of the Veeam job %s on %s did not end with Success (%s): %s" % (b["key"][:120], h.get("observer", {}).get("name", "?"),
+                          res or "no result", str(h.get("message", ""))[:300]), "sentora-veeam"))
+    # Veeam found malware in a backup (a sign of ransomware): always
+    r = search("logs-veeam-*", {"size": 20, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "message", "host.name", "observer.name", "veeam_job.name"],
+        "query": {"bool": {"filter": [{"term": {"event.action": "malware-detected"}}, {"range": {"@timestamp": {"gte": "now-24h"}}}]}}})
+    for h in r.get("hits", {}).get("hits", []):
+        x = h["_source"]
+        what = (x.get("host") or {}).get("name") or (x.get("veeam_job") or {}).get("name") or (x.get("observer") or {}).get("name") or "?"
+        found.append(("veeam-malware:" + slug(what), "outage", "Veeam found malware: " + str(what)[:80],
+                      "Veeam reported malware (%s): %s. That can be ransomware at work: look at the machine before restoring from it."
+                      % (at_utc(x.get("@timestamp")), str(x.get("message", ""))[:300]), "sentora-veeam"))
     # Veeam's API (when read): a machine whose newest backup is older than the limit
     r = es("/logs-veeam-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
         {"term": {"event.action": "coverage"}}, {"range": {"@timestamp": {"gte": "now-3h"}}}]}},
@@ -219,24 +352,80 @@ def check():
             found.append(("repo-full:" + slug(b["key"]), "outage" if u >= 97 else "warning", "Backup repository %s is %d%% full" % (b["key"][:80], u),
                           "The Veeam repository %s is %.0f%% full (%.0f GB free; the alert starts at %d%%): backups will fail when it is full." % (b["key"][:120], u, h.get("free_gb") or 0, L["repo_pct"]),
                           "sentora-backupwall"))
+    # a repository Veeam listed earlier today and no longer does (offline, or removed), while Veeam is still read
+    recent_repos = {b["key"] for b in r.get("aggregations", {}).get("r", {}).get("buckets", [])}
+    if recent_repos:
+        r = search("logs-veeam-*", {"size": 0, "query": {"bool": {"filter": [{"term": {"event.action": "repo-state"}}, {"range": {"@timestamp": {"gte": "now-24h"}}}]}},
+            "aggs": {"r": {"terms": {"field": "veeam_repo.name", "size": 200}}}})
+        for b in r.get("aggregations", {}).get("r", {}).get("buckets", []):
+            if b["key"] not in recent_repos:
+                found.append(("repo-gone:" + slug(b["key"]), "warning", "Backup repository %s is not listed any more" % b["key"][:80],
+                              "Veeam listed the repository %s earlier today but not in the last 3 hours: it may be offline (look at it in Veeam)." % b["key"][:120],
+                              "sentora-backupwall"))
     for what, q, n_, board in (("admin logins on the FortiGate", {"term": {"event.category": "admin-login"}}, L["fgt_admin_fail"], "sentora-threats"),
                                ("VPN logins", {"term": {"event.category": "vpn"}}, L["fgt_vpn_fail"], "sentora-vpn")):
         c = count("logs-fortigate-*", "now-15m", [q, {"term": {"event.outcome": "failure"}}])
         if c >= n_:
             found.append(("fortigate:" + slug(what), "warning", "FortiGate: %d failed %s in 15 minutes" % (c, what),
                           "%d failed %s in the last 15 minutes: someone may be guessing passwords." % (c, what), board))
+    # the FortiGate's settings changed (one alert per admin and setting, for a day)
+    r = search("logs-fortigate-*", {"size": 100, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "fgt.user", "fgt.cfgpath", "fgt.cfgobj", "fgt.msg", "fgt.ui", "observer.name"],
+        "query": {"bool": {"filter": [{"term": {"fgt.subtype": "system"}}, {"terms": {"fgt.action": ["Edit", "Add", "Delete", "edit", "add", "delete"]}},
+                                      {"range": {"@timestamp": {"gte": "now-24h"}}}]}}})
+    for h in r.get("hits", {}).get("hits", []):
+        f = h["_source"].get("fgt") or {}
+        who, path = str(f.get("user") or "?"), str(f.get("cfgpath") or "?")
+        found.append(("fgt-config:" + slug(who + "-" + path), "warning", "FortiGate settings changed by %s: %s" % (who[:40], path[:60]),
+                      "%s changed %s%s on the FortiGate %s (%s, through %s): %s. Check it was meant."
+                      % (who[:80], path[:120], (" " + str(f.get("cfgobj"))[:80]) if f.get("cfgobj") else "", (h["_source"].get("observer") or {}).get("name", ""),
+                         at_utc(h["_source"].get("@timestamp")), str(f.get("ui") or "?")[:80], str(f.get("msg") or "")[:250]), "sentora-threats"))
+    # an admin login on the FortiGate that worked (the failures are noise: its admin page faces the internet);
+    # from outside the own networks it matters more
+    r = search("logs-fortigate-*", {"size": 100, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "user.name", "source.ip", "fgt.ui", "fgt.user", "observer.name"],
+        "query": {"bool": {"filter": [{"term": {"event.category": "admin-login"}}, {"term": {"event.outcome": "success"}}, {"range": {"@timestamp": {"gte": "now-24h"}}}]}}})
+    for h in r.get("hits", {}).get("hits", []):
+        x, f = h["_source"], h["_source"].get("fgt") or {}
+        who = str((x.get("user") or {}).get("name") or f.get("user") or "?")
+        ui = str(f.get("ui") or "")
+        ip = (x.get("source") or {}).get("ip") or (ui.split("(", 1)[1].rstrip(")") if "(" in ui else "")
+        outside = bool(ip) and not in_nets(ip, W["home_nets"])
+        found.append(("fgt-admin:" + slug(who + "-" + str(ip)), "outage" if outside else "warning",
+                      "FortiGate admin login: %s from %s%s" % (who[:40], ip or "?", " (outside)" if outside else ""),
+                      "%s logged in to the FortiGate %s as an administrator from %s (%s, %s)%s."
+                      % (who[:80], (x.get("observer") or {}).get("name", ""), ip or "?", ui[:80] or "?", at_utc(x.get("@timestamp")),
+                         ": that is outside your own networks. If it was not them, change that password now and look at the settings changes"
+                         if outside else ""), "sentora-threats"))
+
+    vpn_checks(L, W, found)
 
     # Active Directory (when switched on): lockouts, admin groups, a cleared log, guessing, a domain controller gone quiet
-    r = es("/logs-windows-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 50, "sort": [{"@timestamp": "desc"}],
-        "_source": ["@timestamp", "event.action", "user.name", "host.name", "group.name", "windows.member", "windows.from", "windows.admin_group"],
+    watched_groups = {g.lower() for g in W["ad_groups"]}
+    watched_accounts = {a.lower() for a in W["ad_accounts"]}
+    r = es("/logs-windows-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 300, "sort": [{"@timestamp": "desc"}],
+        "_source": ["@timestamp", "event.action", "user.name", "host.name", "group.name", "windows.member", "windows.from", "windows.admin_group", "windows.target"],
         "query": {"bool": {"filter": [{"range": {"@timestamp": {"gte": "now-24h"}}}, {"bool": {"should": [
             {"bool": {"filter": [{"term": {"event.action": "locked-out"}}, {"range": {"@timestamp": {"gte": "now-1h"}}}]}},
-            {"bool": {"filter": [{"term": {"event.action": "group-member-added"}}, {"term": {"windows.admin_group": True}}]}},
-            {"term": {"event.action": "log-cleared"}}], "minimum_should_match": 1}}]}}})
+            {"terms": {"event.action": ["group-member-added", "account-created", "account-enabled", "log-cleared"]}},
+            {"bool": {"filter": [{"term": {"event.action": "password-reset"}}]}} if watched_accounts else {"match_none": {}}],
+            "minimum_should_match": 1}}]}}})
     for h in r.get("hits", {}).get("hits", []):
         x = h["_source"]
         act, who, dc = (x.get("event") or {}).get("action"), (x.get("user") or {}).get("name") or "?", (x.get("host") or {}).get("name") or "?"
         w = x.get("windows") or {}
+        target = str(w.get("target") or "?")
+        if act == "group-member-added" and not (w.get("admin_group") is True or str((x.get("group") or {}).get("name") or "").lower() in watched_groups):
+            continue  # (an ordinary group)
+        if act == "account-created" or act == "account-enabled":
+            found.append(("ad-" + act + ":" + slug(target), "warning", "Account %s was %s" % (target[:80], "made" if act == "account-created" else "switched on"),
+                          "%s %s the Active Directory account %s (domain controller %s, %s). Check it was meant."
+                          % (who, "made" if act == "account-created" else "switched on", target[:120], dc, at_utc(x.get("@timestamp"))), "sentora-ad"))
+            continue
+        if act == "password-reset":
+            if target.lower() in watched_accounts:
+                found.append(("ad-reset:" + slug(target), "outage", "The password of %s was reset" % target[:80],
+                              "%s reset the password of %s, one of the watched accounts (domain controller %s, %s). Check it was meant: "
+                              "a reset service or admin account is a way in." % (who, target[:120], dc, at_utc(x.get("@timestamp"))), "sentora-ad"))
+            continue
         if act == "locked-out":
             found.append(("ad-lockout:" + slug(who), "warning", "%s is locked out" % who,
                           "Active Directory locked the account %s out (too many wrong passwords, from %s; domain controller %s). If that was not them, someone "
@@ -251,7 +440,8 @@ def check():
                           "%s cleared the security log of the domain controller %s. That hides what happened before: check who and why." % (who, dc), "sentora-ad"))
     r = es("/logs-windows-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
         {"range": {"@timestamp": {"gte": "now-15m"}}}, {"term": {"event.outcome": "failure"}}, {"exists": {"field": "user.name"}}],
-        "must_not": [{"term": {"event.action": "locked-out"}}]}},
+        "must_not": [{"term": {"event.action": "locked-out"}}, {"term": {"windows.system_account": True}}, {"wildcard": {"user.name": "*$"}}]
+                    + [{"wildcard": {"user.name": {"value": p.lower()}}} for p in W["ad_skip"]]}},
         "aggs": {"u": {"terms": {"field": "user.name", "size": 50, "min_doc_count": int(L["ad_fail_user"])}}}})
     for b in r.get("aggregations", {}).get("u", {}).get("buckets", []):
         found.append(("ad-guess:" + slug(b["key"]), "warning", "%d failed logons for %s" % (b["doc_count"], b["key"]),
@@ -425,6 +615,31 @@ def check():
             if x["key"] not in known[b["key"]]:
                 found.append(("office-new:" + slug(b["key"] + "-" + x["key"]), "warning", "%s signed in from a new country (%s)" % (b["key"], x["key"]),
                               "Microsoft 365: %s signed in from %s, where they have not signed in for at least 30 days." % (b["key"], x["key"]), "sentora-m365"))
+    # Microsoft 365: a sign-in that worked from outside the company's countries, or that Entra found risky
+    risk = {"low": 1, "medium": 2, "high": 3}
+    rq = [{"terms": {"m365.risk": [k for k, v in risk.items() if v >= L["office_risk"]]}}]
+    if W["countries"]:
+        rq.append({"bool": {"filter": [{"exists": {"field": "source.geo.country_iso_code"}}],
+                            "must_not": [{"terms": {"source.geo.country_iso_code": W["countries"]}}]}})
+    r = search("logs-m365-*", {"size": 200, "sort": [{"@timestamp": "desc"}],
+        "_source": ["@timestamp", "user.name", "source.ip", "source.geo.country_iso_code", "m365.risk", "m365.app", "m365.mfa"],
+        "query": {"bool": {"filter": [{"term": {"m365.kind": "signin"}}, {"term": {"event.outcome": "success"}}, {"range": {"@timestamp": {"gte": "now-24h"}}},
+                                      {"bool": {"should": rq, "minimum_should_match": 1}}]}}})
+    for h in r.get("hits", {}).get("hits", []):
+        x = h["_source"]
+        u, m = (x.get("user") or {}).get("name") or "?", x.get("m365") or {}
+        c = ((x.get("source") or {}).get("geo") or {}).get("country_iso_code") or ""
+        ip = (x.get("source") or {}).get("ip") or "?"
+        how = "%s (%s), app %s, %s, %s" % (ip, c or "?", m.get("app") or "?", "with MFA" if m.get("mfa") else "without MFA", at_utc(x.get("@timestamp")))
+        if W["countries"] and c and c not in W["countries"]:
+            found.append(("office-abroad:" + slug(u + "-" + c), "outage", "%s signed in to Microsoft 365 from %s" % (u[:60], c),
+                          "Microsoft 365: %s signed in from %s, outside the countries set for this company (%s). If that was not them, reset their "
+                          "password and sign them out in Entra." % (u, how, " ".join(W["countries"])), "sentora-m365"))
+        if risk.get(str(m.get("risk") or "").lower(), 0) >= L["office_risk"]:
+            found.append(("office-risk:" + slug(u), "outage" if str(m.get("risk")).lower() == "high" else "warning",
+                          "%s signed in with %s risk" % (u[:60], m.get("risk")),
+                          "Microsoft 365: Entra rated a sign-in of %s that worked as %s risk: %s. Look at it in Entra (Risky sign-ins)." % (u, m.get("risk"), how),
+                          "sentora-m365"))
 
     # the panel's logs gone quiet (rsyslog stopped forwarding); its health lines come another way and do not count
     m = int(L["quiet_minutes"])
@@ -436,6 +651,113 @@ def check():
                           "The Elk node has had no log line from %s for %d minutes. On the panel: systemctl status rsyslog." % (panel, m),
                           "sentora-overview"))
     return found
+
+
+def vpn_checks(L, W, found):
+    """FortiGate VPN logins that worked but look wrong (failures alone are noise: names are sprayed all day): a new country
+    or address for that person, a person back after a long time (or for the first time), a login right after a run of
+    failures for the same name, a login in the night. Tunnels to other sites (no person) and vpn_skip addresses are left out."""
+    up = [{"term": {"event.category": "vpn"}}, {"term": {"event.action": "tunnel-up"}}, {"exists": {"field": "user.name"}}]
+    skip = [{"term": {"fortigate.vpn.kind": "site-to-site"}}] + [{"term": {"source.ip": a}} for a in W["vpn_skip"]]
+    r = search("logs-fortigate-*", {"size": 2000, "sort": [{"@timestamp": "asc"}],
+        "_source": ["@timestamp", "user.name", "source.ip", "source.geo.country_iso_code", "fortigate.vpn.assigned_ip"],
+        "query": {"bool": {"filter": up + [{"range": {"@timestamp": {"gte": "now-24h"}}}], "must_not": skip}}})
+    recent = [h["_source"] for h in r.get("hits", {}).get("hits", [])]
+    if not recent:
+        return
+    users = sorted({x["user"]["name"] for x in recent})[:200]
+    recent = [x for x in recent if x["user"]["name"] in users]
+    def geo(x):
+        return ((x.get("source") or {}).get("geo") or {}).get("country_iso_code") or ""
+    # what each of them did before today: countries and addresses (vpn_new_days), the last login (vpn_dormant_days)
+    nd, dd = int(L["vpn_new_days"]), int(L["vpn_dormant_days"])
+    r = search("logs-fortigate-*", {"size": 0, "query": {"bool": {"filter": up + [{"terms": {"user.name": users[:1000]}},
+        {"range": {"@timestamp": {"gte": "now-%dd" % max(nd, dd), "lt": "now-24h"}}}], "must_not": skip}},
+        "aggs": {"u": {"terms": {"field": "user.name", "size": 1000}, "aggs": {
+            "last": {"max": {"field": "@timestamp"}},
+            "new": {"filter": {"range": {"@timestamp": {"gte": "now-%dd" % nd}}}, "aggs": {
+                "c": {"terms": {"field": "source.geo.country_iso_code", "size": 100}},
+                "ip": {"terms": {"field": "source.ip", "size": 1000}}}}}}}})
+    hist = {b["key"]: b for b in r.get("aggregations", {}).get("u", {}).get("buckets", [])}
+    # how far back this node's VPN logins go (a short history makes everyone look new)
+    r = search("logs-fortigate-*", {"size": 0, "query": {"bool": {"filter": up}}, "aggs": {"first": {"min": {"field": "@timestamp"}}}})
+    first = (r.get("aggregations", {}).get("first") or {}).get("value")
+    history_days = (time.time() - first / 1000) / 86400 if first else 0
+    now = time.time()
+    told = set()
+    for x in recent:
+        u, ip, c = x["user"]["name"], (x.get("source") or {}).get("ip") or "?", geo(x)
+        h = hist.get(u)
+        where = "%s%s" % (ip, " (%s)" % c if c else "")
+        if W["countries"] and c and c not in W["countries"] and ("abroad", u, c) not in told:
+            told.add(("abroad", u, c))
+            found.append(("vpn-abroad:" + slug(u + "-" + c), "outage", "VPN: %s logged in from %s" % (u[:60], c),
+                          "%s logged in to the VPN from %s at %s, outside the countries set for this company (%s). If that was not them, switch the "
+                          "account off and change its password." % (u, where, at_utc(x.get("@timestamp")), " ".join(W["countries"])), "sentora-vpn"))
+        if h is None or h["last"].get("value") is None or (now - h["last"]["value"] / 1000) > dd * 86400:
+            # back after a long time, or the first time this node has seen (only once it has seen a week of logins)
+            if history_days >= 7 and ("dormant", u) not in told:
+                told.add(("dormant", u))
+                if h is None or h["last"].get("value") is None:
+                    why = "the first VPN login of %s this node has seen (it holds %d days of VPN logins)" % (u, history_days)
+                else:
+                    why = "%s's first VPN login in %d days (the one before was on %s)" % (u, (now - h["last"]["value"] / 1000) / 86400,
+                                                                                       datetime.datetime.fromtimestamp(h["last"]["value"] / 1000, datetime.timezone.utc).strftime("%Y-%m-%d"))
+                found.append(("vpn-dormant:" + slug(u), "outage", "VPN: %s is back after a long time" % u[:60],
+                              "%s, from %s at %s. An old or forgotten account that logs in again is how many break-ins start: check it was them, "
+                              "and switch the account off if it is no longer used." % (why, where, at_utc(x.get("@timestamp"))), "sentora-vpn"))
+            continue
+        nb = h.get("new") or {}
+        countries = {b["key"] for b in (nb.get("c") or {}).get("buckets", [])}
+        ips = {b["key"] for b in (nb.get("ip") or {}).get("buckets", [])}
+        if c and countries and c not in countries and ("country", u, c) not in told:
+            told.add(("country", u, c))
+            found.append(("vpn-country:" + slug(u + "-" + c), "outage", "VPN: %s logged in from %s, new for them" % (u[:60], c),
+                          "%s logged in to the VPN from %s at %s; in the %d days before they only came from %s. If that was not them, switch the account off "
+                          "and change its password." % (u, where, at_utc(x.get("@timestamp")), nd, ", ".join(sorted(countries))), "sentora-vpn"))
+        elif ip != "?" and ips and ip not in ips and c not in W["vpn_new_ip_skip"] and ("ip", u, ip) not in told:
+            told.add(("ip", u, ip))
+            found.append(("vpn-ip:" + slug(u + "-" + ip), "warning", "VPN: %s logged in from a new address" % u[:60],
+                          "%s logged in to the VPN from %s at %s, an address they did not use in the %d days before (same country as before: "
+                          "often a new home connection or a phone; check it if it is unexpected)." % (u, where, at_utc(x.get("@timestamp")), nd), "sentora-vpn"))
+    # a run of failures for the same name in the hour before a login that worked: a password guessed
+    names = sorted({u for u in users} | {u.lower() for u in users})
+    r = search("logs-fortigate-*", {"size": 0, "query": {"bool": {"filter": [{"term": {"event.category": "vpn"}}, {"term": {"event.outcome": "failure"}},
+        {"terms": {"user.name": names[:400]}}, {"range": {"@timestamp": {"gte": "now-25h"}}}]}},
+        "aggs": {"u": {"terms": {"field": "user.name", "size": 2000}, "aggs": {"t": {"date_histogram": {"field": "@timestamp", "fixed_interval": "5m", "min_doc_count": 1}}}}}})
+    fails = {}
+    for b in r.get("aggregations", {}).get("u", {}).get("buckets", []):
+        fails.setdefault(b["key"].lower(), []).extend((t["key"] / 1000, t["doc_count"]) for t in b["t"]["buckets"])
+    for x in recent:
+        u = x["user"]["name"]
+        t = datetime.datetime.fromisoformat(x["@timestamp"].replace("Z", "+00:00")).timestamp()
+        n = sum(c for s, c in fails.get(u.lower(), []) if t - 3600 - 300 < s <= t)
+        if n >= L["vpn_guess_fails"] and ("guess", u) not in told:
+            told.add(("guess", u))
+            found.append(("vpn-guessed:" + slug(u), "outage", "VPN: %s logged in after %d failures" % (u[:60], n),
+                          "%s logged in to the VPN from %s at %s, after %d failed logins for that name in the hour before: the password may have been "
+                          "guessed. If that was not them, switch the account off and change its password."
+                          % (u, (x.get("source") or {}).get("ip") or "?", at_utc(x.get("@timestamp")), n), "sentora-vpn"))
+    # a login in the night (off_hours: FROM TO TIMEZONE COUNTRY...), only for logins from those countries
+    oh = W["off_hours"]
+    if len(oh) >= 3:
+        try:
+            from zoneinfo import ZoneInfo
+            tz, a, b = ZoneInfo(oh[2]), int(oh[0]), int(oh[1])
+        except Exception:
+            tz = None
+        for x in recent if tz else ():
+            c = geo(x)
+            if oh[3:] and c not in oh[3:]:
+                continue
+            lt = datetime.datetime.fromisoformat(x["@timestamp"].replace("Z", "+00:00")).astimezone(tz)
+            night = (a <= lt.hour or lt.hour < b) if a > b else (a <= lt.hour < b)
+            u = x["user"]["name"]
+            if night and ("night", u) not in told:
+                told.add(("night", u))
+                found.append(("vpn-night:" + slug(u), "warning", "VPN: %s logged in at %s" % (u[:60], lt.strftime("%H:%M")),
+                              "%s logged in to the VPN at %s (%s) from %s. Out of hours: check it was them."
+                              % (u, lt.strftime("%Y-%m-%d %H:%M"), oh[2], (x.get("source") or {}).get("ip") or "?"), "sentora-vpn"))
 
 
 def save(found):
@@ -538,6 +860,10 @@ if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "serve":
         serve()
+    elif what == "settings":
+        settings_show()
+    elif what == "set" and len(sys.argv) >= 3:
+        settings_set(sys.argv[2], sys.argv[3:])
     elif what == "check":
         for a in save(check()):
             print("%-8s %s: %s" % (a["level"], a["title"], a["text"]))

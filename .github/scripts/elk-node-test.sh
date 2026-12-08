@@ -260,6 +260,35 @@ python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6516 "$W/node-ca.crt" "$W/other.cr
 python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6516 "$W/node-ca.crt" - - "$REPO/tests/elk/fortigate.txt" > /dev/null 2>&1
 sleep 8; es -X POST 'https://127.0.0.1:9200/logs-fortigate-*/_refresh' > /dev/null 2>&1
 [ "$(cnt 'logs-fortigate-*' '{"query":{"match_all":{}}}')" = 15 ] && ok "6516 takes nothing without the FortiGate's certificate" || bad "6516 took lines from another certificate or none"
+# the security alerts on FortiGate lines from the last hour: a VPN login right after 5 failures for that name (from a
+# country outside the company's), an admin login that worked from outside, a settings change; the company's lists set
+# with sentora-elk-node alerts set, and a bad value refused
+python3 -I -c 'import datetime, sys
+now = datetime.datetime.now(datetime.timezone.utc)
+for line in open(sys.argv[1]):
+    m = int(line.split(" time=AGO", 1)[1].split(" ", 1)[0])
+    t = now - datetime.timedelta(minutes=m)
+    sys.stdout.write(line.replace("date=TODAY", "date=" + t.strftime("%Y-%m-%d")).replace("time=AGO%d " % m, "time=" + t.strftime("%H:%M:%S") + " "))' \
+    "$REPO/tests/elk/fortigate-alerts.txt" > "$W/fgt-alerts.txt"
+python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6516 "$W/node-ca.crt" "$W/fgt.crt" "$W/fgt.key" "$W/fgt-alerts.txt" > "$OUT/fgt-alerts-send.txt" 2>&1
+n=$(waitcnt 'logs-fortigate-*' '{"query":{"match_all":{}}}' 23)
+[ "$n" = 23 ] && ok "the FortiGate's 8 lines for the alerts arrived" || bad "FortiGate alert lines: $n of 23 ($(cat "$OUT/fgt-alerts-send.txt"))"
+in_box 'sentora-elk-node alerts set countries US IN && sentora-elk-node alerts set vpn_skip 64.207.243.158' > "$OUT/alerts-set.txt" 2>&1
+in_box 'sentora-elk-node alerts set countries USA' >> "$OUT/alerts-set.txt" 2>&1 && bad "alerts set took a bad country" || true
+in_box 'sentora-elk-node alerts settings' > "$OUT/alerts-settings.txt" 2>&1
+grep -q "^countries *US IN" "$OUT/alerts-settings.txt" && grep -q "^vpn_skip *64.207.243.158" "$OUT/alerts-settings.txt" && grep -q "two letters" "$OUT/alerts-set.txt" \
+    && ok "sentora-elk-node alerts set: the company's lists kept, a bad value refused" || bad "alerts set: $(cat "$OUT/alerts-set.txt" "$OUT/alerts-settings.txt" | head -8)"
+in_box 'sentora-elk-node alerts' > "$OUT/fgt-alerts.txt" 2>&1
+grep -q "VPN: rwilson logged in after 5 failures" "$OUT/fgt-alerts.txt" && grep -q "FortiGate admin login: fwadmin from 8.8.4.4 (outside)" "$OUT/fgt-alerts.txt" \
+    && grep -q "FortiGate settings changed by fwadmin: firewall.policy" "$OUT/fgt-alerts.txt" \
+    && ok "a VPN login after a run of failures, an admin login from outside and a settings change are alerts" || bad "FortiGate security alerts: $(grep -i -e vpn -e fortigate "$OUT/fgt-alerts.txt" | head -6)"
+if [ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"user.name":"rwilson"}},{"term":{"event.action":"tunnel-up"}},{"exists":{"field":"source.geo.country_iso_code"}}]}}}')" = 1 ]; then
+    grep -q "VPN: rwilson logged in from RU" "$OUT/fgt-alerts.txt" && ok "a VPN login from outside the company's countries is an alert" || bad "no alert for the VPN login from Russia: $(grep -i rwilson "$OUT/fgt-alerts.txt" | head -3)"
+else
+    echo "  note the address's country was not found (no GeoIP database here): the outside-country alert not checked"
+fi
+grep -q "admin login: admin from 45.155.205.3" "$OUT/fgt-alerts.txt" && bad "a failed admin login made an alert" || ok "failed admin logins make no alert (the admin page faces the internet)"
+in_box 'rm -f /etc/sentora-elk-alerts/watch.json'
 # Veeam: its events over TLS on 6517 (no certificate of its own); a failed job becomes an alert
 in_box "sentora-elk-node veeam $GW" > "$OUT/veeam-on.txt" 2>&1 && grep -q "Event Forwarding" "$OUT/veeam-on.txt" && ok "sentora-elk-node veeam: switched on, with Veeam's steps" || bad "veeam on: $(tail -5 "$OUT/veeam-on.txt")"
 for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6517 " && ss -ltn | grep -q "127.0.0.1:5517 "' && break; sleep 3; done
