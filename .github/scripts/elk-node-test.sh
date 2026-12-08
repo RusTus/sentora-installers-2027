@@ -133,7 +133,7 @@ for _ in $(seq 1 40); do curl -sk -o /dev/null -w '%{http_code}' "https://$IP/lo
 echo | openssl s_client -connect "$IP:443" -CAfile "$W/node-ca.crt" -verify_return_error > /dev/null 2>&1 && ok "Kibana's certificate is signed by the node's own authority" || bad "Kibana's certificate is not the node's"
 KB() { local p=$1; shift; curl -sk -u "sentora-admin:$ADMINPW" -H 'elastic-api-version: 2023-10-31' "$@" "https://$IP$p"; }
 D=$(KB '/api/dashboards?per_page=50')
-for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
+for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
 KB '/api/saved_objects/dashboard/sentora-worldmap' | grep -q 'sentora-world-map' && ok "the world map is on its dashboard" || bad "the world map is not on the World map dashboard"
 [ "$(KB '/api/saved_objects/dashboard/sentora-flows' | grep -o '"id":"sentora-flow-[a-z]*"' | sort -u | wc -l)" = 4 ] && ok "the four flow charts are on the Flows dashboard" || bad "the flow charts are not on the Flows dashboard"
 KB '/api/saved_objects/visualization/sentora-flow-attacks' | grep -q 'vega.github.io/schema' && ok "the flow charts are Vega charts" || bad "the attacks flow chart is not a Vega chart"
@@ -271,8 +271,11 @@ for line in open(sys.argv[1]):
     sys.stdout.write(line.replace("date=TODAY", "date=" + t.strftime("%Y-%m-%d")).replace("time=AGO%d " % m, "time=" + t.strftime("%H:%M:%S") + " "))' \
     "$REPO/tests/elk/fortigate-alerts.txt" > "$W/fgt-alerts.txt"
 python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6516 "$W/node-ca.crt" "$W/fgt.crt" "$W/fgt.key" "$W/fgt-alerts.txt" > "$OUT/fgt-alerts-send.txt" 2>&1
-n=$(waitcnt 'logs-fortigate-*' '{"query":{"match_all":{}}}' 23)
-[ "$n" = 23 ] && ok "the FortiGate's 8 lines for the alerts arrived" || bad "FortiGate alert lines: $n of 23 ($(cat "$OUT/fgt-alerts-send.txt"))"
+n=$(waitcnt 'logs-fortigate-*' '{"query":{"match_all":{}}}' 24)
+[ "$n" = 24 ] && ok "the FortiGate's 9 lines for the alerts arrived" || bad "FortiGate alert lines: $n of 24 ($(cat "$OUT/fgt-alerts-send.txt"))"
+# (the "blocked at the door" board: a local-in deny with its port and where it came from)
+[ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"fortigate.subtype":"local"}},{"term":{"event.action":"deny"}},{"term":{"destination.port":10443}},{"term":{"source.ip":"77.88.8.9"}}]}}}')" = 1 ] \
+    && ok "a deny at the FortiGate's own door, with its port (for the blocked-at-the-door board)" || bad "the local-in deny was not read with its port"
 in_box 'sentora-elk-node alerts set countries US IN && sentora-elk-node alerts set vpn_skip 64.207.243.158' > "$OUT/alerts-set.txt" 2>&1
 in_box 'sentora-elk-node alerts set countries USA' >> "$OUT/alerts-set.txt" 2>&1 && bad "alerts set took a bad country" || true
 in_box 'sentora-elk-node alerts settings' > "$OUT/alerts-settings.txt" 2>&1

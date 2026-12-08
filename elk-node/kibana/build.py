@@ -444,7 +444,7 @@ BOARDS["sentora-speed"] = build("sentora-speed", "Website speed", [
 SOURCES = [("sentora-today", "Today"), ("sentora-week", "Week"), ("sentora-flows", "Flows"), ("sentora-serverwall", "Server wall"), ("sentora-backupwall", "Backup wall"),
            ("sentora-netwall", "Network wall"), ("sentora-secwall", "Security wall"), ("sentora-m365wall", "Microsoft 365 wall"), ("sentora-saleswall", "Sales wall"), ("sentora-adwall", "AD wall"), ("sentora-vswall", "vSphere wall"),
            ("sentora-overview", "Panel: Overview"), ("sentora-attackers", "Attackers"),
-           ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"),
+           ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"), ("sentora-blocked", "FortiGate: blocked"),
            ("sentora-internet", "Internet use"), ("sentora-veeam", "Veeam backups"), ("sentora-coverage", "Backup coverage"),
            ("sentora-ad", "Active Directory"), ("sentora-vsphere", "vSphere"), ("sentora-wifiwall", "Wi-Fi wall"), ("sentora-wifi", "Wi-Fi"), ("sentora-wifihealth", "Wi-Fi health"),
            ("sentora-switches", "Switches"), ("sentora-m365", "Microsoft 365"), ("sentora-shop", "Online store"), ("sentora-funnel", "Store funnel")]
@@ -1196,6 +1196,37 @@ def overtime(title, dv, kql, y, by=None, limit=6, kind="line"):
 
 
 UNIQ = lambda f, lab="": {"operation": "unique_count", "field": f, "label": lab}
+
+# What the FortiGate turns away at its own door (local-in policy denies: its admin page, the SSL VPN's port, ...), by
+# port, country and address; next to the failed admin logins, so a closed admin page shows as a drop. Needs on the
+# FortiGate: config log setting / set local-in-deny-unicast enable.
+DOOR = 'fortigate.subtype : "local" and event.action : "deny"'
+DAY = ' and @timestamp >= "now-24h"'
+RANK = {"type": "metric", "metric_index": 0, "direction": "desc"}
+BOARDS["sentora-blocked"] = build_src("sentora-blocked", "FortiGate: blocked at the door", [
+    [(36, 6, {"type": "metric", "title": "Blocked in the last 24 hours, by port", "data_source": FGT, "query": q(DOOR + DAY),
+              "metrics": [{"type": "primary", "operation": "count", "label": "", "color": {"type": "static", "color": RED}}],
+              "breakdown_by": {"operation": "terms", "fields": ["destination.port"], "limit": 6, "columns": 6, "label": "Port", "rank_by": RANK}}),
+     (12, 6, tile("Failed admin logins, last 24 hours", FGT, 'event.category : "admin-login" and event.outcome : "failure"' + DAY, {"operation": "count"},
+                  {"type": "static", "color": BLUE}))],
+    [(48, 12, on(FGT, bars("Blocked over time, by port (the 5 busiest, the rest as Other)", DOOR, "destination.port", 5, "Blocked")))],
+    [(24, 14, on(FGT, world("Where the blocked come from", DOOR, "Blocked"))),
+     (24, 14, {"type": "data_table", "title": "Blocked, by country", "data_source": FGT, "query": q(DOOR), "metrics": [{"operation": "count", "label": "Blocked"}],
+               "rows": [{"operation": "terms", "fields": ["source.geo.country_iso_code"], "limit": 20, "label": "Country", "rank_by": RANK}]})],
+    [(24, 14, {"type": "data_table", "title": "Blocked, by address", "data_source": FGT, "query": q(DOOR),
+               "metrics": [{"operation": "count", "label": "Blocked"}, {"operation": "unique_count", "field": "destination.port", "label": "Ports tried"}],
+               "rows": [{"operation": "terms", "fields": ["source.ip"], "limit": 25, "label": "Address", "rank_by": RANK},
+                        {"operation": "terms", "fields": ["source.geo.country_iso_code"], "limit": 1, "label": "Country"}]}),
+     (24, 14, on(FGT, table("Blocked, by device and port", DOOR, ["observer.name", "destination.port"], 15, "Blocked")))],
+    [(48, 12, overtime("Blocked at the door and failed admin logins, side by side", FGT,
+                       DOOR + ' or (event.category : "admin-login" and event.outcome : "failure")',
+                       [{"operation": "count", "label": "Lines"}], "event.action", 4))],
+    [(48, 3, note("Connections the FortiGate itself turned away (local-in policy): its admin page and SSL VPN port when they are closed "
+                  "to the internet or to a country. Needs on the FortiGate: config log setting, set local-in-deny-unicast enable. "
+                  "Filter one FortiGate by clicking its name in the device table. Nothing here sends an alert."))],
+])
+BOARDS["sentora-blocked"]["time_range"] = {"from": "now-7d", "to": "now"}
+
 BOARDS["sentora-wifi"] = build_src("sentora-wifi", "Wi-Fi", [
     [(8, 6, tile("On the Wi-Fi now", ARU, CLI + NOW10, UNIQ("client.mac"), {"type": "static", "color": BLUE})),
      (8, 6, tile("People signed in", ARU, 'event.action : "sign-in"', UNIQ("user.name"), {"type": "static", "color": BLUE})),
