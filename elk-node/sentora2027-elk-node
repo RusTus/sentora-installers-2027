@@ -903,10 +903,10 @@ print("\n".join(v) if v else "No viewer logins. Add one: sentora-elk-node viewer
         # a Kibana export (.ndjson) checked, imported through Kibana's API and remembered (see dashboards.py)
         python3 -I /usr/local/lib/sentora-elk/dashboards.py "${@:2}" ;;
     alerts)
-        case "$2" in
+        case "${2:-}" in
             settings) runuser -u sentora-elk-alerts -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-alerts/sentora-elk-alerts.py settings ;;
             # (root writes the settings; the service reads them at its next check, within 5 minutes)
-            set) [ -n "$3" ] || { echo "sentora-elk-node alerts set NAME VALUE... (sentora-elk-node alerts settings lists them)"; exit 2; }
+            set) [ -n "${3:-}" ] || { echo "sentora-elk-node alerts set NAME VALUE... (sentora-elk-node alerts settings lists them)"; exit 2; }
                  /usr/bin/python3 -I /usr/local/lib/sentora-elk-alerts/sentora-elk-alerts.py set "${@:3}" ;;
             "") runuser -u sentora-elk-alerts -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-alerts/sentora-elk-alerts.py check ;;
             *) echo "sentora-elk-node alerts [settings | set NAME VALUE...]"; exit 2 ;;
