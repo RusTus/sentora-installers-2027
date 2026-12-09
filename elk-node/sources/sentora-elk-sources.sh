@@ -283,7 +283,9 @@ case "${1:-sources}" in
             rm -f "$SRC/fortigate.csr" "$SRC/fortigate.ext"
         fi
         p=$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | cut -c1-16)
-        openssl pkcs12 -export -inkey "$SRC/fortigate.key" -in "$SRC/fortigate.crt" -certfile $C/ca.crt -name sentora-fortigate -passout "pass:$p" -out /root/sentora-fortigate.p12 2> /dev/null
+        # (the older PKCS #12 form, 3DES with a SHA-1 MAC: FortiOS 7.4 can not read OpenSSL 3's default, AES with PBKDF2;
+        # it only carries the key to the FortiGate, under a random 16-character password, and is deleted after the import)
+        openssl pkcs12 -export -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -inkey "$SRC/fortigate.key" -in "$SRC/fortigate.crt" -certfile $C/ca.crt -name sentora-fortigate -passout "pass:$p" -out /root/sentora-fortigate.p12 2> /dev/null
         install -m 644 $C/ca.crt /root/sentora-elk-ca.crt; chmod 600 /root/sentora-fortigate.p12
         apply || exit 1
         me=$(hostname -I 2> /dev/null | awk '{print $1}')
@@ -295,6 +297,7 @@ case "${1:-sources}" in
         say ""
         say "On the FortiGate (web page): System > Certificates > Create/Import > Certificate > Import Certificate:"
         say "  1. Type PKCS #12 Certificate: sentora-fortigate.p12, the password above, name it sentora-fortigate."
+        say "     (once every FortiGate has it, delete the .p12 from your PC: it holds the certificate's key)"
         say "  2. Create/Import > CA Certificate > File: sentora-elk-ca.crt (it becomes CA_Cert_1 or similar)."
         say "Then on the FortiGate's CLI:"
         say "  config log syslogd setting"

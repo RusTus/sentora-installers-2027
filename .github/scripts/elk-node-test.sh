@@ -236,6 +236,9 @@ P12PW=$(sed -n "s/.*import password (shown only now): \([A-Za-z0-9]*\).*/\1/p" "
 grep -q "set certificate \"sentora-fortigate\"" "$OUT/fortigate-on.txt" && [ -n "$P12PW" ] && ok "it shows the FortiGate's steps and the certificate's password" || bad "fortigate steps: $(head -20 "$OUT/fortigate-on.txt")"
 if in_box "openssl pkcs12 -in /root/sentora-fortigate.p12 -passin 'pass:$P12PW' -nokeys -clcerts -out /root/fgt-test.crt && openssl pkcs12 -in /root/sentora-fortigate.p12 -passin 'pass:$P12PW' -nocerts -nodes -out /root/fgt-test.key" > "$OUT/p12.txt" 2>&1; then
     ok "the .p12 opens with that password"
+    in_box "openssl pkcs12 -in /root/sentora-fortigate.p12 -passin 'pass:$P12PW' -info -noout" > "$OUT/p12-info.txt" 2>&1
+    grep -q "MAC: sha1" "$OUT/p12-info.txt" && grep -q "Shrouded Keybag: pbeWithSHA1And3-KeyTripleDES-CBC" "$OUT/p12-info.txt" \
+        && ok "the .p12 is in the form FortiOS reads (3DES, SHA-1 MAC)" || bad "the .p12's form: $(head -5 "$OUT/p12-info.txt")"
 else
     bad "the FortiGate's .p12 does not open with [$P12PW]: $(head -3 "$OUT/p12.txt")"
     # (the rest of the FortiGate's checks go on with the node's own copy of its certificate)
