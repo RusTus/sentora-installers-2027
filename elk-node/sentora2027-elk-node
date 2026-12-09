@@ -798,7 +798,7 @@ except Exception: print("Stored:        nothing yet")'
         want=() # "address port" ("any port" for everyone)
         for a in $(cat $C/kibana-from); do want+=("$a 443"); done
         for a in $(cat $C/panel-from); do want+=("$a 6514" "$a 6515"); done
-        [ -s $C/sources/fortigate ] && want+=("$(cat $C/sources/fortigate) 6516")
+        if [ -s $C/sources/fortigate ]; then while read -r d _; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6516"); done < $C/sources/fortigate; fi
         [ -s $C/sources/veeam ] && want+=("$(cat $C/sources/veeam) 6517")
         if [ -s $C/sources/windows ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6518"); done < $C/sources/windows; fi
         # (Aruba: each device on 6519, over TLS, or UDP for one that can not do TLS)

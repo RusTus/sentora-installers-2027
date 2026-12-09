@@ -260,6 +260,14 @@ python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6516 "$W/node-ca.crt" "$W/other.cr
 python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6516 "$W/node-ca.crt" - - "$REPO/tests/elk/fortigate.txt" > /dev/null 2>&1
 sleep 8; es -X POST 'https://127.0.0.1:9200/logs-fortigate-*/_refresh' > /dev/null 2>&1
 [ "$(cnt 'logs-fortigate-*' '{"query":{"match_all":{}}}')" = 15 ] && ok "6516 takes nothing without the FortiGate's certificate" || bad "6516 took lines from another certificate or none"
+# a second FortiGate (a branch office): both addresses taken, each let through the firewall, the first still heard (the
+# alert lines below come from it)
+in_box 'sentora-elk-node fortigate 192.0.2.77' > "$OUT/fortigate-2.txt" 2>&1 && grep -q "FortiGates taken now: $GW 192.0.2.77" "$OUT/fortigate-2.txt" \
+    && ok "sentora-elk-node fortigate: a second FortiGate added, the first kept" || bad "second FortiGate: $(tail -5 "$OUT/fortigate-2.txt")"
+in_box 'sentora-elk-node sources' > "$OUT/sources-2.txt" 2>&1
+fw_has 6516 192.0.2.77 && fw_has 6516 "$GW" && [ "$(grep -c '^fortigate  *on' "$OUT/sources-2.txt")" = 2 ] \
+    && ok "both FortiGates listed and let through the firewall on 6516" || bad "two FortiGates: $(grep fortigate "$OUT/sources-2.txt") $(in_box 'ufw status 2> /dev/null | grep 6516; firewall-cmd --list-rich-rules 2> /dev/null | grep 6516')"
+for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6516 " && ss -ltn | grep -q "127.0.0.1:5516 "' && break; sleep 3; done
 # the security alerts on FortiGate lines from the last hour: a VPN login right after 5 failures for that name (from a
 # country outside the company's), an admin login that worked from outside, a settings change; the company's lists set
 # with sentora-elk-node alerts set, and a bad value refused
@@ -271,8 +279,11 @@ for line in open(sys.argv[1]):
     sys.stdout.write(line.replace("date=TODAY", "date=" + t.strftime("%Y-%m-%d")).replace("time=AGO%d " % m, "time=" + t.strftime("%H:%M:%S") + " "))' \
     "$REPO/tests/elk/fortigate-alerts.txt" > "$W/fgt-alerts.txt"
 python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6516 "$W/node-ca.crt" "$W/fgt.crt" "$W/fgt.key" "$W/fgt-alerts.txt" > "$OUT/fgt-alerts-send.txt" 2>&1
-n=$(waitcnt 'logs-fortigate-*' '{"query":{"match_all":{}}}' 24)
-[ "$n" = 24 ] && ok "the FortiGate's 9 lines for the alerts arrived" || bad "FortiGate alert lines: $n of 24 ($(cat "$OUT/fgt-alerts-send.txt"))"
+n=$(waitcnt 'logs-fortigate-*' '{"query":{"match_all":{}}}' 25)
+[ "$n" = 25 ] && ok "the FortiGate's 10 lines for the alerts arrived" || bad "FortiGate alert lines: $n of 25 ($(cat "$OUT/fgt-alerts-send.txt"))"
+# ("Admin login disabled": a lockout after too many tries, not a login)
+[ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"event.category":"admin-login"}},{"term":{"event.action":"admin-lockout"}},{"term":{"event.outcome":"failure"}}]}}}')" = 1 ] \
+    && ok "an admin lockout is read as a failure" || bad "the admin lockout was not read as a failure"
 # (the "blocked at the door" board: a local-in deny with its port and where it came from)
 [ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"fortigate.subtype":"local"}},{"term":{"event.action":"deny"}},{"term":{"destination.port":10443}},{"term":{"source.ip":"77.88.8.9"}}]}}}')" = 1 ] \
     && ok "a deny at the FortiGate's own door, with its port (for the blocked-at-the-door board)" || bad "the local-in deny was not read with its port"
@@ -290,7 +301,10 @@ if [ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"user.name"
 else
     echo "  note the address's country was not found (no GeoIP database here): the outside-country alert not checked"
 fi
-grep -q "admin login: admin from 45.155.205.3" "$OUT/fgt-alerts.txt" && bad "a failed admin login made an alert" || ok "failed admin logins make no alert (the admin page faces the internet)"
+grep -q -e "admin login: admin from 45.155.205.3" -e "45.155.205.4" "$OUT/fgt-alerts.txt" && bad "a failed admin login or a lockout made an alert" || ok "failed admin logins and lockouts make no alert (the admin page faces the internet)"
+in_box 'sentora-elk-node fortigate off 192.0.2.77 > /dev/null; sentora-elk-node sources' > "$OUT/sources-1.txt" 2>&1
+[ "$(grep -c '^fortigate  *on' "$OUT/sources-1.txt")" = 1 ] && grep -q "^fortigate  *on ($GW)" "$OUT/sources-1.txt" && ! fw_has 6516 192.0.2.77 \
+    && ok "sentora-elk-node fortigate off ADDRESS: that one gone, the other kept" || bad "fortigate off ADDRESS: $(grep fortigate "$OUT/sources-1.txt")"
 in_box 'rm -f /etc/sentora-elk-alerts/watch.json'
 # Veeam: its events over TLS on 6517 (no certificate of its own); a failed job becomes an alert
 in_box "sentora-elk-node veeam $GW" > "$OUT/veeam-on.txt" 2>&1 && grep -q "Event Forwarding" "$OUT/veeam-on.txt" && ok "sentora-elk-node veeam: switched on, with Veeam's steps" || bad "veeam on: $(tail -5 "$OUT/veeam-on.txt")"

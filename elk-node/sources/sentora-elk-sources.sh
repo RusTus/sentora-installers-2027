@@ -2,7 +2,9 @@
 # Sentora Elk node: other sources than the panel (sentora-elk-node fortigate | veeam | m365 | sources).
 #
 #   sentora-elk-node fortigate ADDRESS   a FortiGate's logs: over TLS on 6516, from ADDRESS only, with the certificate
-#                                        made here for it (/root/sentora-fortigate.p12, its password shown once)
+#                                        made here for it (/root/sentora-fortigate.p12, its password shown once);
+#                                        run once for each FortiGate (they all show the same certificate)
+#   sentora-elk-node fortigate off [ADDRESS]   stop taking that FortiGate (or all of them)
 #   sentora-elk-node veeam ADDRESS       Veeam Backup & Replication's events: over TLS on 6517, from ADDRESS only
 #   sentora-elk-node m365 TENANT-ID APP-ID   Microsoft 365 / Entra: sign-ins, Teams and mail activity, service health,
 #                                        read with an app registered in Entra (its secret asked for, never shown)
@@ -136,13 +138,16 @@ rsyslog_conf() {
         echo '    property(outname="message" name="rawmsg" format="jsonf")'
         echo '    property(outname="from" name="fromhost-ip" format="jsonf")'
         echo '}'
-        if [ -s "$SRC/fortigate" ]; then
+        # (FortiGates: each one's address, one to a line; they all show the same certificate)
+        local fgt=''
+        [ -s "$SRC/fortigate" ] && fgt=$(awk '$1 ~ /^[0-9a-fA-F:.]+$/ {printf "%s\"%s\"", (n++ ? ", " : ""), $1}' "$SRC/fortigate")
+        if [ -n "$fgt" ]; then
             # (the FortiGate shows the certificate made for it: signed by this node's authority, named sentora-fortigate)
             echo "input(type=\"imtcp\" port=\"6516\" name=\"fortigate\" ruleset=\"sentora_fortigate\" MaxSessions=\"20\""
             echo "      StreamDriver.Name=\"gtls\" StreamDriver.Mode=\"1\" StreamDriver.AuthMode=\"x509/name\" PermittedPeer=[\"sentora-fortigate\"]"
             echo "      StreamDriver.CAFile=\"$RS/ca.crt\" StreamDriver.CertFile=\"$RS/node.crt\" StreamDriver.KeyFile=\"$RS/node.key\")"
             echo "ruleset(name=\"sentora_fortigate\") {"
-            echo "    if \$fromhost-ip == \"$(cat "$SRC/fortigate")\" then {"
+            echo "    if \$fromhost-ip == [$fgt] then {"
             echo '        action(type="omfwd" target="127.0.0.1" port="5516" protocol="tcp" template="sentora_src_json"'
             echo '               queue.type="LinkedList" queue.filename="sentora_fortigate" queue.maxDiskSpace="1g" queue.saveOnShutdown="on" action.resumeRetryCount="-1")'
             echo '    }'
@@ -260,9 +265,15 @@ apply() {
 case "${1:-sources}" in
     fortigate)
         a=${2:-}
-        if [ "$a" = off ]; then rm -f "$SRC/fortigate"; apply; say "The FortiGate's logs are no longer taken."; exit 0; fi
-        ip_ok "$a" || { say "sentora-elk-node fortigate ADDRESS   (the FortiGate's address as this node sees it)"; exit 2; }
-        echo "$a" > "$SRC/fortigate"
+        if [ "$a" = off ]; then
+            b=${3:-}
+            if [ -n "$b" ]; then awk -v b="$b" '$1 != b' "$SRC/fortigate" > "$SRC/fortigate.new" 2> /dev/null; mv "$SRC/fortigate.new" "$SRC/fortigate"
+            else rm -f "$SRC/fortigate"; fi
+            [ -s "$SRC/fortigate" ] || rm -f "$SRC/fortigate"
+            apply; say "The FortiGate${b:+ $b}'s logs are no longer taken."; exit 0
+        fi
+        ip_ok "$a" || { say "sentora-elk-node fortigate ADDRESS   (a FortiGate's address as this node sees it; run once for each FortiGate)"; exit 2; }
+        touch "$SRC/fortigate"; awk -v b="$a" '$1 != b' "$SRC/fortigate" > "$SRC/fortigate.new"; echo "$a" >> "$SRC/fortigate.new"; mv "$SRC/fortigate.new" "$SRC/fortigate"; chmod 600 "$SRC/fortigate"
         # its certificate (a client certificate signed by this node's authority), for the FortiGate to show
         if [ ! -s "$SRC/fortigate.crt" ]; then
             openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$SRC/fortigate.key" -out "$SRC/fortigate.csr" -subj "/CN=sentora-fortigate" 2> /dev/null
@@ -277,6 +288,7 @@ case "${1:-sources}" in
         apply || exit 1
         me=$(hostname -I 2> /dev/null | awk '{print $1}')
         say "The node takes the FortiGate's logs from $a on port 6516 (TLS, its certificate only)."
+        say "  FortiGates taken now: $(awk '{print $1}' "$SRC/fortigate" | paste -sd' ' -)   (another one: sentora-elk-node fortigate ITS-ADDRESS)"
         say ""
         say "On your PC, copy two files from this node (they are in /root): sentora-fortigate.p12 and sentora-elk-ca.crt"
         say "  The certificate's import password (shown only now): $p"
@@ -292,6 +304,7 @@ case "${1:-sources}" in
         say "    set port 6516"
         say "    set enc-algorithm high"
         say "    set certificate \"sentora-fortigate\""
+        say "    set source-ip \"$a\"   (the address the node knows it by; needed when its logs go through a VPN tunnel)"
         say "  end"
         say "  config log syslogd filter"
         say "    set severity information"
@@ -533,7 +546,14 @@ print(json.dumps({"controllers": l}))' "$a" "$u" "$fp" || exit 1
         sleep 3
         runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check | grep -E "^aruba $a " ;;
     sources)
-        for s in fortigate veeam m365; do
+        if [ -s "$SRC/fortigate" ]; then
+            while read -r d _; do
+                [ -n "$d" ] || continue
+                last=$(es "https://127.0.0.1:9200/logs-fortigate-default/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" -d "{\"query\":{\"term\":{\"observer.ip\":\"$d\"}}}" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
+                printf '%-10s on (%s)   last: %s\n' "fortigate" "$d" "${last:-nothing yet}"
+            done < "$SRC/fortigate"
+        else printf '%-10s off\n' "fortigate"; fi
+        for s in veeam m365; do
             if [ -s "$SRC/$s" ]; then
                 ds=logs-$s-default
                 last=$(es "https://127.0.0.1:9200/$ds/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')

@@ -15,6 +15,7 @@ Written by RusTus, 2026-11-20. GPL-3.0.
 """
 import base64
 import datetime
+import fnmatch
 import json
 import os
 import socket
@@ -69,6 +70,7 @@ WATCH = {
     "ad_groups": [],         # Active Directory: groups besides the admin groups whose new members alert (e.g. the VPN group)
     "ad_accounts": [],       # Active Directory: accounts whose password reset alerts (service and admin accounts)
     "ad_skip": [],           # Active Directory: account names not counted for failed logons (wildcards, e.g. device accounts)
+    "veeam_skip": [],        # Veeam: machines not watched for old backups (wildcards, e.g. a retired machine still in a job)
 }
 
 
@@ -336,7 +338,7 @@ def check():
         "aggs": {"h": {"terms": {"field": "host.name", "size": 2000}, "aggs": {"a": {"min": {"field": "veeam_job.hours_since"}}}}}})
     for b in r.get("aggregations", {}).get("h", {}).get("buckets", []):
         a = b["a"].get("value")
-        if a is not None and a > L["backup_hours"]:
+        if a is not None and a > L["backup_hours"] and not any(fnmatch.fnmatch(str(b["key"]).lower(), p.lower()) for p in W["veeam_skip"]):
             found.append(("backup-stale:" + slug(b["key"]), "warning", "%s has no backup for %d hours" % (b["key"][:80], a),
                           "Veeam's newest backup of %s is %.0f hours old (the alert starts after %d hours): it may have dropped out of its job." % (b["key"][:120], a, L["backup_hours"]),
                           "sentora-coverage"))
@@ -382,10 +384,15 @@ def check():
     # an admin login on the FortiGate that worked (the failures are noise: its admin page faces the internet);
     # from outside the own networks it matters more
     r = search("logs-fortigate-*", {"size": 100, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "user.name", "source.ip", "fgt.ui", "fgt.user", "observer.name"],
-        "query": {"bool": {"filter": [{"term": {"event.category": "admin-login"}}, {"term": {"event.outcome": "success"}}, {"range": {"@timestamp": {"gte": "now-24h"}}}]}}})
+        "query": {"bool": {"filter": [{"term": {"event.category": "admin-login"}}, {"term": {"event.outcome": "success"}}, {"range": {"@timestamp": {"gte": "now-24h"}}}],
+            # (not a lockout: "Admin login disabled" after too many tries has status=failed and no user; it was once marked a success)
+            "must_not": [{"term": {"fgt.status": "failed"}}, {"term": {"fgt.logid": "0100032021"}}, {"term": {"fgt.reason": "exceed_limit"}},
+                         {"term": {"event.action": "admin-lockout"}}]}}})
     for h in r.get("hits", {}).get("hits", []):
         x, f = h["_source"], h["_source"].get("fgt") or {}
-        who = str((x.get("user") or {}).get("name") or f.get("user") or "?")
+        who = str((x.get("user") or {}).get("name") or f.get("user") or "").strip()
+        if not who:
+            continue  # (a login names its user: without one it is not a login)
         ui = str(f.get("ui") or "")
         ip = (x.get("source") or {}).get("ip") or (ui.split("(", 1)[1].rstrip(")") if "(" in ui else "")
         outside = bool(ip) and not in_nets(ip, W["home_nets"])
