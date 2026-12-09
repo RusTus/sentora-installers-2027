@@ -325,7 +325,10 @@ def check():
                           res or "no result", str(h.get("message", ""))[:300]), "sentora-veeam"))
     # Veeam found malware in a backup (a sign of ransomware): always
     r = search("logs-veeam-*", {"size": 20, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "message", "host.name", "observer.name", "veeam_job.name"],
-        "query": {"bool": {"filter": [{"term": {"event.action": "malware-detected"}}, {"range": {"@timestamp": {"gte": "now-24h"}}}]}}})
+        "query": {"bool": {"filter": [{"term": {"event.action": "malware-detected"}}, {"range": {"@timestamp": {"gte": "now-24h"}}}],
+            # (a scan starting or finishing is not a finding: older pipelines stored "session has been started" as one)
+            "must_not": [{"terms": {"event.code": ["41610", "42200", "42210", "42280", "42290"]}}, {"terms": {"veeam.instanceId": ["41610", "42200", "42210", "42280", "42290"]}},
+                         {"match_phrase": {"message": "detection session"}}]}}})
     for h in r.get("hits", {}).get("hits", []):
         x = h["_source"]
         what = (x.get("host") or {}).get("name") or (x.get("veeam_job") or {}).get("name") or (x.get("observer") or {}).get("name") or "?"

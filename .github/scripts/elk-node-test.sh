@@ -319,6 +319,13 @@ n=$(waitcnt 'logs-veeam-*' '{"query":{"match_all":{}}}' 7)
 [ "$n" = 7 ] && ok "Veeam's 7 events arrived" || bad "Veeam events: $n of 7 ($(cat "$OUT/veeam-send.txt"))"
 [ "$(cnt 'logs-veeam-*' '{"query":{"bool":{"filter":[{"term":{"veeam_job.name":"Offsite Copy"}},{"term":{"veeam_job.result":"Failed"}}]}}}')" = 1 ] && ok "a failed job with its name and result" || bad "the failed job was not read"
 in_box 'sentora-elk-node alerts' | grep -q "Veeam: Offsite Copy failed" && ok "the failed Veeam job is an alert" || bad "no alert for the failed Veeam job"
+# a malware scan starting and finishing (42200, 42210) is not a finding, and not a job; 41600 is
+sed "s/ 2026-11-20T/ $(date -u +%Y-%m-%d)T/" "$REPO/tests/elk/veeam-scan.txt" > "$W/veeam-scan.txt"
+python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6517 "$W/node-ca.crt" - - "$W/veeam-scan.txt" > /dev/null 2>&1
+waitcnt 'logs-veeam-*' '{"query":{"match_all":{}}}' 9 > /dev/null
+[ "$(cnt 'logs-veeam-*' '{"query":{"term":{"event.action":"malware-detected"}}}')" = 1 ] && [ "$(cnt 'logs-veeam-*' '{"query":{"terms":{"event.action":["malware-scan-started","malware-scan-finished"]}}}')" = 2 ] \
+    && ! in_box 'sentora-elk-node alerts' | grep -q -e "malware: VBR01" -e "Veeam: VBR01" \
+    && ok "a malware scan starting or ending is no alert; the finding is" || bad "Veeam malware events: $(es "'https://127.0.0.1:9200/logs-veeam-*/_search?size=20&filter_path=hits.hits._source.event' -d '{\"query\":{\"match\":{\"message\":\"malware\"}}}'" | head -c 600)"
 # Aruba: the runner plays the controller and two switches over TLS on 6519 (its address only), then one device over UDP
 in_box "sentora-elk-node aruba $GW" > "$OUT/aruba-on.txt" 2>&1 && grep -q "logging .* dest-port 6519 tls" "$OUT/aruba-on.txt" && grep -q "tls 6519 auth-mode certificate" "$OUT/aruba-on.txt" \
     && ok "sentora-elk-node aruba: switched on, with the controller's and the switches' steps" || bad "aruba on: $(tail -5 "$OUT/aruba-on.txt")"
