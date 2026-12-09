@@ -1007,3 +1007,4 @@ Ubuntu's updates cover PHP 8.5, Apache, MySQL, Postfix, Dovecot, BIND, ProFTPD, 
 - Elk node: several FortiGates (sentora-elk-node fortigate ADDRESS once for each; fortigate off ADDRESS drops one); "Admin login disabled" lockouts are no longer alerted as admin logins; alerts set veeam_skip leaves retired machines out of the old-backup alert
 - Elk node: the FortiGate certificate file (sentora-fortigate.p12) is written in the older PKCS #12 form (3DES, SHA-1 MAC) that FortiOS 7.4 reads; OpenSSL 3's default form gave "Parse PKCS12 certificate file error"
 - Elk node: a Veeam malware scan starting or finishing (events 42200, 42210) is no longer an alert; only Veeam's "malware activity detected" (41600) is
+- Elk node: the update no longer prints "ERROR: Bad source address" at Other sources when several FortiGates are on (the firewall is made once, by its own step, with the new command); its "On:" list names each source once

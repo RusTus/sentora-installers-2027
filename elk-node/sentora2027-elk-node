@@ -685,8 +685,8 @@ get sources/dashboards.py /usr/local/lib/sentora-elk/dashboards.py.new && python
 install -m 600 -o root -g root /usr/local/lib/sentora-elk/dashboards.py.new /usr/local/lib/sentora-elk/dashboards.py; rm -f /usr/local/lib/sentora-elk/dashboards.py.new
 run systemctl daemon-reload
 # Logstash: Sentora's pipeline plus one per source switched on (and the newest of their settings)
-bash /usr/local/lib/sentora-elk/sources.sh refresh || echo "WARNING: the other sources were not set up again (sentora-elk-node sources)"
-on=$(bash /usr/local/lib/sentora-elk/sources.sh sources | awk '$2 == "on" {print $1}' | tr '\n' ' ')
+SENTORA_NO_FW=1 bash /usr/local/lib/sentora-elk/sources.sh refresh || echo "WARNING: the other sources were not set up again (sentora-elk-node sources)"
+on=$(bash /usr/local/lib/sentora-elk/sources.sh sources | awk '$2 == "on" && !seen[$1]++ {printf "%s%s", (n++ ? " " : ""), $1}')
 note "On: ${on:-none}. sentora-elk-node fortigate ADDRESS | veeam ADDRESS | m365 TENANT-ID APP-ID | windows DC-ADDRESS | vsphere VCENTER USER | aruba ADDRESS switch one on."
 
 ui_step "Sentora's dashboards"
