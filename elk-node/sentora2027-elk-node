@@ -802,7 +802,7 @@ except Exception: print("Stored:        nothing yet")'
         [ -s $C/sources/veeam ] && want+=("$(cat $C/sources/veeam) 6517")
         if [ -s $C/sources/windows ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6518"); done < $C/sources/windows; fi
         # (Aruba: each device on 6519, over TLS, or UDP for one that can not do TLS)
-        if [ -s $C/sources/aruba ]; then while read -r d how; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && { [ "$how" = udp ] && want+=("$d 6519/udp" "$d 514/udp") || want+=("$d 6519"); }; done < $C/sources/aruba; fi
+        if [ -s $C/sources/aruba ]; then while read -r d how _; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && { [ "$how" = udp ] && want+=("$d 6519/udp" "$d 514/udp") || want+=("$d 6519"); }; done < $C/sources/aruba; fi
         fw=$(cat $C/firewall 2> /dev/null); fw=${fw:-ufw}
         if [ "$fw" = firewalld ]; then
             command -v firewall-cmd > /dev/null || { echo "firewalld is not installed: no firewall on this server"; exit 1; }
