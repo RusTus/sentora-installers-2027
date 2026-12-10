@@ -750,7 +750,7 @@ cat > /usr/local/sbin/sentora-elk-node <<'TOOL_EOF'
 #   sentora-elk-node alerts            check for alerts now and show them (the panel fetches them every 5 minutes)
 #   sentora-elk-node alerts settings   the alerts' limits and this company's lists (countries, watched groups and accounts...)
 #   sentora-elk-node alerts set NAME VALUE...   change one, e.g. alerts set countries US IN (no value: empty, that check off)
-#   sentora-elk-node fortigate ADDRESS | veeam ADDRESS | veeam-api ADDRESS USER | m365 TENANT APP | windows DC-ADDRESS | vsphere VCENTER USER | aruba ADDRESS [udp] | aruba-api CONTROLLER USER | sources   other sources (also: SOURCE off)
+#   sentora-elk-node fortigate ADDRESS | veeam ADDRESS | veeam-api ADDRESS USER | m365 TENANT APP | windows DC-ADDRESS | vsphere VCENTER USER | aruba ADDRESS [udp] | aruba-api CONTROLLER USER | switches add GROUP ADDRESS... | sources   other sources (also: SOURCE off)
 #   sentora-elk-node dashboard install FILE.ndjson|https://.. [NAME] | list | remove NAME   a Kibana export someone made
 #                                      (dashboards and what they show only; never alerts or connectors)
 #   sentora-elk-node viewer add NAME | password NAME | remove NAME | list   view-only Kibana logins (a kiosk, a
@@ -802,7 +802,7 @@ except Exception: print("Stored:        nothing yet")'
         [ -s $C/sources/veeam ] && want+=("$(cat $C/sources/veeam) 6517")
         if [ -s $C/sources/windows ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6518"); done < $C/sources/windows; fi
         # (Aruba: each device on 6519, over TLS, or UDP for one that can not do TLS)
-        if [ -s $C/sources/aruba ]; then while read -r d how; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && { [ "$how" = udp ] && want+=("$d 6519/udp") || want+=("$d 6519"); }; done < $C/sources/aruba; fi
+        if [ -s $C/sources/aruba ]; then while read -r d how; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && { [ "$how" = udp ] && want+=("$d 6519/udp" "$d 514/udp") || want+=("$d 6519"); }; done < $C/sources/aruba; fi
         fw=$(cat $C/firewall 2> /dev/null); fw=${fw:-ufw}
         if [ "$fw" = firewalld ]; then
             command -v firewall-cmd > /dev/null || { echo "firewalld is not installed: no firewall on this server"; exit 1; }
@@ -852,7 +852,7 @@ except Exception: print("Stored:        nothing yet")'
     monitors)
         # the panel's list of websites (kept by Logstash) -> Heartbeat's checks, its DNS and hosts (see monitors.py)
         python3 -I /usr/local/lib/sentora-elk/monitors.py ;;
-    fortigate|veeam|veeam-api|m365|windows|vsphere|aruba|aruba-api|sources) exec bash /usr/local/lib/sentora-elk/sources.sh "$@" ;;
+    fortigate|veeam|veeam-api|m365|windows|vsphere|aruba|aruba-api|switches|sources) exec bash /usr/local/lib/sentora-elk/sources.sh "$@" ;;
     viewer)
         # view-only Kibana logins: Kibana's own read privilege on everything (dashboards, Discover, maps) and
         # Elasticsearch's read on the logs; nothing can be changed, made or deleted with them

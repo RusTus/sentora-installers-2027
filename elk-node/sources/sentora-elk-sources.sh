@@ -18,6 +18,12 @@
 #   sentora-elk-node aruba ADDRESS [udp]   an Aruba device (the Mobility Controller, or a switch; run once for each):
 #                                        its syslog over TLS on 6519 (or UDP 6519 for one that can not do TLS), from ADDRESS only
 #   sentora-elk-node aruba off [ADDRESS]   stop taking that device (or all of them)
+#   sentora-elk-node switches add GROUP ADDRESS...   a group of switches (e.g. aruba, arista), added and kept together:
+#                                        addresses, ranges (172.16.0.132-135) or networks (172.16.32.0/27, at most 256);
+#                                        plain syslog over UDP, on 514 (what every switch can send) and 6519, from those
+#                                        addresses only
+#   sentora-elk-node switches remove GROUP [ADDRESS...]   drop those switches (or the whole group)
+#   sentora-elk-node switches            each group, its switches and when each last sent something
 #   sentora-elk-node aruba-api ADDRESS USER   a Mobility Controller's REST API (a read-only user), every 5 minutes (run once
 #                                        for each controller): access points, radios (channel, how busy, noise), each
 #                                        phone's signal and retries
@@ -185,8 +191,14 @@ rsyslog_conf() {
             echo '}'
         fi
         if [ -n "$audp" ]; then
-            # (UDP, for a device that can not do TLS: no encryption, so its address only, and only on this port)
+            # (UDP, for a device that can not do TLS: no encryption, so its addresses only; on 6519 and on 514, where
+            # an older switch, a ProCurve 2610 or a 2920, can only send; 514 left out when another file already takes it)
             echo 'input(type="imudp" port="6519" name="aruba_udp" ruleset="sentora_aruba_udp")'
+            if grep -lqsE '^[^#]*(port="514"|UDPServerRun[[:space:]]+514)' /etc/rsyslog.conf $(ls /etc/rsyslog.d/*.conf 2> /dev/null | grep -v 40-sentora-sources) 2> /dev/null; then
+                echo '# (UDP 514 is taken by another rsyslog file: the switches send to 6519)'
+            else
+                echo 'input(type="imudp" port="514" name="aruba_udp514" ruleset="sentora_aruba_udp")'
+            fi
             echo 'ruleset(name="sentora_aruba_udp") {'
             echo "    if \$fromhost-ip == [$audp] then call sentora_aruba_out"
             echo '    stop'
@@ -456,6 +468,84 @@ case "${1:-sources}" in
         else
             say "Nothing from vCenter yet. Look at: journalctl -u sentora-vsphere -n 30   and /var/log/sentora-vsphere"
         fi ;;
+    switches)
+        # groups of switches, kept in the Aruba list ("ADDRESS udp GROUP"): one command adds or drops a whole batch
+        act=${2:-}; grp=${3:-}
+        if [ -z "$act" ]; then
+            [ -s "$SRC/aruba" ] && awk 'NF >= 3' "$SRC/aruba" | grep -q . || { say "No switch groups. sentora-elk-node switches add GROUP ADDRESS..."; exit 0; }
+            for g in $(awk 'NF >= 3 {print $3}' "$SRC/aruba" | sort -u); do
+                say "$g: $(awk -v g="$g" '$3 == g' "$SRC/aruba" | wc -l) switch(es)"
+                while read -r d _ gg; do
+                    [ "$gg" = "$g" ] || continue
+                    r=$(es "https://127.0.0.1:9200/logs-aruba-default/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source" -d "{\"_source\":[\"@timestamp\",\"observer.name\",\"aruba.os\"],\"query\":{\"term\":{\"observer.ip\":\"$d\"}}}" 2> /dev/null)
+                    last=$(printf '%s' "$r" | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p'); nm=$(printf '%s' "$r" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p'); os=$(printf '%s' "$r" | sed -n 's/.*"os":"\([^"]*\)".*/\1/p')
+                    printf '  %-16s %-24s %-11s last: %s\n' "$d" "${nm:--}" "${os:--}" "${last:-nothing yet}"
+                done < "$SRC/aruba"
+            done
+            exit 0
+        fi
+        [[ "$grp" =~ ^[a-z][a-z0-9-]{0,19}$ ]] || { say "sentora-elk-node switches add|remove GROUP ADDRESS...   (GROUP: a short name in small letters, e.g. aruba or arista)"; exit 2; }
+        shift 3
+        # (addresses, ranges a.b.c.d-e and networks, each checked; at most 256 at a time)
+        list=$(python3 -I -c '
+import ipaddress, sys
+out = []
+for a in sys.argv[1:]:
+    for x in a.replace(",", " ").split():
+        try:
+            if "/" in x:
+                n = ipaddress.ip_network(x, strict=False)
+                if n.num_addresses > 256: sys.exit("Too big (256 at most): " + x)
+                out += list(n.hosts()) if n.num_addresses > 2 else list(n)
+            elif "-" in x:
+                f, t = x.split("-", 1)
+                f = ipaddress.ip_address(f)
+                t = ipaddress.ip_address(t) if "." in t or ":" in t else ipaddress.ip_address(str(f).rsplit(".", 1)[0] + "." + t)
+                if not 0 <= int(t) - int(f) < 256: sys.exit("Not a range (256 at most): " + x)
+                out += [ipaddress.ip_address(i) for i in range(int(f), int(t) + 1)]
+            else:
+                out.append(ipaddress.ip_address(x))
+        except ValueError:
+            sys.exit("Not an address, range or network: " + x)
+seen = []
+[seen.append(str(i)) for i in out if str(i) not in seen]
+if len(seen) > 256: sys.exit("256 switches at a time at most")
+print("\n".join(seen))' "$@") || { say "$list"; exit 2; }
+        touch "$SRC/aruba"
+        case "$act" in
+            add)
+                [ -n "$list" ] || { say "sentora-elk-node switches add $grp ADDRESS...   (addresses, 172.16.0.132-135 or 172.16.32.0/27)"; exit 2; }
+                [ "$(cat "$SRC/aruba" <(printf '%s\n' "$list") | awk '{print $1}' | sort -u | wc -l)" -le 1000 ] || { say "1000 devices at most."; exit 2; }
+                printf '%s\n' "$list" | awk -v g="$grp" 'NR == FNR {n[$1] = 1; next} !($1 in n)' - "$SRC/aruba" > "$SRC/aruba.new"
+                printf '%s\n' "$list" | awk -v g="$grp" '{print $1 " udp " g}' >> "$SRC/aruba.new"
+                mv "$SRC/aruba.new" "$SRC/aruba"; chmod 600 "$SRC/aruba"
+                apply || exit 1
+                me=$(hostname -I 2> /dev/null | awk '{print $1}')
+                say "Group $grp: $(awk -v g="$grp" '$3 == g' "$SRC/aruba" | wc -l) switch(es). The node takes their syslog over UDP (514 and 6519), from those addresses only."
+                say "  (UDP is not encrypted and its sender can be faked: keep the switches and this node on your own network)"
+                say ""
+                say "On each switch (config mode), so it sends its log to this node:"
+                say "  ArubaOS-Switch / ProCurve (2920, 2930, 2610, 2530...):"
+                say "       logging $me"
+                say "       logging severity info"
+                say "       write memory"
+                say "  Arista EOS:"
+                say "       logging host $me"
+                say "       logging trap informational"
+                say "       write memory"
+                say "       (add  vrf MGMT  after the address when the switch reaches this node through its management port)"
+                say "  AOS-CX:"
+                say "       logging $me udp 514 severity info      (add  vrf mgmt  for its management port)"
+                say ""
+                say "Then: sentora-elk-node switches   (each switch, its name and when it last sent something)" ;;
+            remove)
+                if [ -n "$list" ]; then printf '%s\n' "$list" | awk -v g="$grp" 'NR == FNR {n[$1] = 1; next} !($1 in n && $3 == g)' - "$SRC/aruba" > "$SRC/aruba.new"
+                else awk -v g="$grp" '$3 != g' "$SRC/aruba" > "$SRC/aruba.new"; fi
+                mv "$SRC/aruba.new" "$SRC/aruba"; chmod 600 "$SRC/aruba"
+                [ -s "$SRC/aruba" ] || rm -f "$SRC/aruba"
+                apply; say "Group $grp: $( [ -s "$SRC/aruba" ] && awk -v g="$grp" '$3 == g' "$SRC/aruba" | wc -l || echo 0) switch(es) left." ;;
+            *) say "sentora-elk-node switches [add|remove GROUP ADDRESS...]"; exit 2 ;;
+        esac ;;
     aruba)
         a=${2:-}; how=${3:-tls}
         if [ "$a" = off ]; then
@@ -580,10 +670,10 @@ print(json.dumps({"controllers": l}))' "$a" "$u" "$fp" || exit 1
         else printf '%-10s off\n' "vsphere"; fi
         if [ -s "$SRC/veeam-api" ]; then printf '%-10s on (%s)   backup coverage, read every hour\n' "veeam-api" "$(cat "$SRC/veeam-api")"; else printf '%-10s off\n' "veeam-api"; fi
         if [ -s "$SRC/aruba" ]; then
-            while read -r d how; do
+            while read -r d how grp; do
                 [ -n "$d" ] || continue
                 last=$(es "https://127.0.0.1:9200/logs-aruba-default/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" -d "{\"query\":{\"term\":{\"observer.ip\":\"$d\"}}}" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
-                printf '%-10s on (%s, %s)   last: %s\n' "aruba" "$d" "$how" "${last:-nothing yet}"
+                printf '%-10s on (%s, %s%s)   last: %s\n' "aruba" "$d" "$how" "${grp:+, group $grp}" "${last:-nothing yet}"
             done < "$SRC/aruba"
         else printf '%-10s off\n' "aruba"; fi
         if [ -s "$SRC/aruba-api" ]; then

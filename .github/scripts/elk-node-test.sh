@@ -355,6 +355,29 @@ for _ in $(seq 1 100); do
     n=$(cnt 'logs-aruba-*' '{"query":{"term":{"observer.name":"SW-OLD-3"}}}'); [ "${n:-0}" -ge 1 ] && break
 done
 [ "${n:-0}" -ge 1 ] && ok "a line over UDP arrived" || bad "the UDP line did not arrive ($(in_box 'ss -lun | grep 6519; firewall-cmd --list-rich-rules 2> /dev/null | grep 6519; ufw status 2> /dev/null | grep 6519; journalctl -u rsyslog -n 5 --no-pager' | tail -8))"
+# a group of switches (sentora-elk-node switches): addresses and a range in one go, UDP on 514 as well (a ProCurve 2610 and
+# an HP 2920 can only send there), an Arista core switch and a ProCurve line without its number read as switches
+in_box 'sentora-elk-node switches add lab 10.0.0.0/16' > "$OUT/sw-bad.txt" 2>&1 && bad "switches add took a /16" || { grep -q "256 at most" "$OUT/sw-bad.txt" && ok "switches add refuses more than 256 at a time" || bad "switches add /16: $(cat "$OUT/sw-bad.txt")"; }
+in_box "sentora-elk-node switches add lab $GW 192.0.2.10-12" > "$OUT/sw-add.txt" 2>&1 && grep -q "Group lab: 4 switch(es)" "$OUT/sw-add.txt" && grep -q "logging host " "$OUT/sw-add.txt" \
+    && ok "sentora-elk-node switches add: 4 switches from an address and a range, with the switches' steps" || bad "switches add: $(tail -5 "$OUT/sw-add.txt")"
+for _ in $(seq 1 30); do in_box 'ss -lun | grep -q ":514 "' && break; sleep 2; done
+fw_has 514 "$GW" udp && fw_has 514 192.0.2.11 udp && fw_has 6519 192.0.2.12 udp && ok "the firewall lets each switch of the group reach UDP 514 and 6519" || bad "switch group rules: $(in_box 'ufw status 2> /dev/null | grep -e 514 -e 6519; firewall-cmd --list-rich-rules 2> /dev/null | grep -e 514 -e 6519')"
+n=0; m=0
+for _ in $(seq 1 100); do
+    python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+for l in (b"<14>Dec  5 10:31:00 NVRSWITCH18 ports: port 21 is now off-line", b"<189>Dec  5 10:31:01 CORE-7160 Ebra: 4021: %LINEPROTO-5-UPDOWN: Line protocol on Interface Ethernet12, changed state to down"):
+    s.sendto(l, (sys.argv[1], 514))' "$IP"
+    sleep 3
+    n=$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"observer.name":"NVRSWITCH18"}},{"term":{"aruba.device":"switch"}},{"term":{"event.action":"port-down"}}]}}}')
+    m=$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"observer.name":"CORE-7160"}},{"term":{"aruba.os":"EOS"}},{"term":{"aruba.port":"Ethernet12"}},{"term":{"event.action":"port-down"}}]}}}')
+    [ "${n:-0}" -ge 1 ] && [ "${m:-0}" -ge 1 ] && break
+done
+[ "${n:-0}" -ge 1 ] && [ "${m:-0}" -ge 1 ] && ok "over UDP 514: a ProCurve port down and an Arista port down, read as switches" || bad "switch lines on 514: ProCurve $n, Arista $m ($(in_box 'ss -lun | grep 514; journalctl -u rsyslog -n 5 --no-pager' | tail -6))"
+in_box 'sentora-elk-node switches' > "$OUT/sw-list.txt" 2>&1
+grep -q "^lab: 4 switch(es)" "$OUT/sw-list.txt" && grep -q "192.0.2.11" "$OUT/sw-list.txt" && grep -q "AOS-Switch\|EOS" "$OUT/sw-list.txt" \
+    && ok "sentora-elk-node switches: the group, each switch and what it last sent" || bad "switches list: $(head -6 "$OUT/sw-list.txt")"
+in_box 'sentora-elk-node switches remove lab 192.0.2.10-12' > "$OUT/sw-rm.txt" 2>&1 && grep -q "Group lab: 1 switch(es) left" "$OUT/sw-rm.txt" && ! fw_has 514 192.0.2.11 udp && fw_has 514 "$GW" udp \
+    && ok "sentora-elk-node switches remove: those three gone, the rest kept" || bad "switches remove: $(cat "$OUT/sw-rm.txt")"
 # Active Directory: a domain controller's Winlogbeat on 6518 (TLS both ways); Filebeat stands in for it (the same protocol)
 in_box "sentora-elk-node windows $GW" > "$OUT/windows-on.txt" 2>&1 && grep -q "sentora-dc-$GW.ps1" "$OUT/windows-on.txt" && ok "sentora-elk-node windows: switched on, with the setup script" || bad "windows on: $(tail -5 "$OUT/windows-on.txt")"
 in_box "stat -c %a /root/sentora-dc-$GW.ps1" | grep -qx 600 && in_box "grep -q 'BEGIN PRIVATE KEY' /root/sentora-dc-$GW.ps1 && grep -q ':6518' /root/sentora-dc-$GW.ps1" \
