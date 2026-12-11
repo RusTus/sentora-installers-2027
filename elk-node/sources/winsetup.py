@@ -19,6 +19,12 @@ for pem in (ca, crt, key):
 # (service tickets), and logons other than at the keyboard (2) and remote desktop (10).
 IDS = ("4624, 4625, 4740, 4767, 4720-4726, 4738, 4781, 4728-4729, 4732-4733, 4756-4757, 4768, 4771, 4776, 1102, 4719, 5136, "
        "4672, 4688, 4697-4698")
+# Windows' per-user service templates (a copy of each is made for every logon session: not an install)
+PERUSER = "|".join(["AarSvc", "BcastDVRUserService", "BluetoothUserService", "CaptureService", "cbdhsvc", "CDPUserSvc",
+                    "CloudBackupRestoreSvc", "ConsentUxUserSvc", "CredentialEnrollmentManagerUserSvc", "DeviceAssociationBrokerSvc",
+                    "DevicePickerUserSvc", "DevicesFlowUserSvc", "MessagingService", "NPSMSvc", "OneSyncSvc", "P9RdrService",
+                    "PenService", "PimIndexMaintenanceSvc", "PrintWorkflowUserSvc", "UdkUserSvc", "UnistoreSvc", "UserDataSvc",
+                    "WpnUserService", "webthreatdefusersvc"])
 
 YML = r"""# Sentora Elk node: Winlogbeat on this domain controller (%(dc)s), sending to the Elk node %(node)s.
 # Made by sentora-elk-node windows %(dc)s; run that again (and its new script) to change it.
@@ -49,6 +55,17 @@ winlogbeat.event_logs:
                       - equals.winlog.event_data.SubjectUserSid: "S-1-5-18"
                       - equals.winlog.event_data.SubjectUserSid: "S-1-5-19"
                       - equals.winlog.event_data.SubjectUserSid: "S-1-5-20"
+              # (Windows' own per-user services: at each logon the computer itself makes a copy of these for the session,
+              #  named TEMPLATE_<session number in hex>, run by svchost; about 19 a logon. A service installed by anyone else
+              #  or under any other name still comes through.)
+              - and:
+                  - equals.winlog.event_id: "4697"
+                  - regexp:
+                      winlog.event_data.SubjectUserName: '\$$'
+                  - regexp:
+                      winlog.event_data.ServiceName: '^(%(peruser)s)_[0-9a-fA-F]{4,8}$'
+                  - regexp:
+                      winlog.event_data.ServiceFileName: '(?i)^(%%systemroot%%|[a-z]:\\windows)\\system32\\svchost\.exe -k [a-z]+'
               # (NTLM checks: only the failed ones)
               - and:
                   - equals.winlog.event_id: "4776"
@@ -57,6 +74,14 @@ winlogbeat.event_logs:
   - name: System
     ignore_older: 72h
     event_id: 7045
+    processors:
+      - drop_event:
+          when:
+            and:
+              - regexp:
+                  winlog.event_data.ServiceName: '^(%(peruser)s)_[0-9a-fA-F]{4,8}$'
+              - regexp:
+                  winlog.event_data.ImagePath: '(?i)^(%%systemroot%%|[a-z]:\\windows)\\system32\\svchost\.exe -k [a-z]+'
   # (PowerShell script blocks: those Windows finds suspicious always; every one when Script Block Logging is on)
   - name: Microsoft-Windows-PowerShell/Operational
     ignore_older: 72h
@@ -81,7 +106,7 @@ logging.to_files: true
 logging.files:
   path: 'C:\ProgramData\winlogbeat\logs'
   keepfiles: 7
-""" % {"dc": dc, "node": node, "ids": IDS}
+""" % {"dc": dc, "node": node, "ids": IDS, "peruser": PERUSER}
 
 PS = r"""# Sentora Elk node: set up Winlogbeat on this domain controller (%(dc)s) to send its security events to %(node)s.
 # Run as an administrator:  powershell -ExecutionPolicy Bypass -File .\sentora-dc-%(dc)s.ps1 [-Folder 'C:\winlogbeat']
