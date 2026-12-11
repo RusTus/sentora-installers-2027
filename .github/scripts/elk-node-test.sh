@@ -135,7 +135,7 @@ KB() { local p=$1; shift; curl -sk -u "sentora-admin:$ADMINPW" -H 'elastic-api-v
 D=$(KB '/api/dashboards?per_page=50')
 for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
 KB '/api/saved_objects/dashboard/sentora-worldmap' | grep -q 'sentora-world-map' && ok "the world map is on its dashboard" || bad "the world map is not on the World map dashboard"
-[ "$(KB '/api/saved_objects/dashboard/sentora-flows' | grep -o '"id":"sentora-flow-[a-z]*"' | sort -u | wc -l)" = 4 ] && ok "the four flow charts are on the Flows dashboard" || bad "the flow charts are not on the Flows dashboard"
+[ "$(KB '/api/saved_objects/dashboard/sentora-flows' | grep -o '"id":"sentora-flow-[a-z]*"' | sort -u | wc -l)" = 5 ] && ok "the five flow charts are on the Flows dashboard" || bad "the flow charts are not on the Flows dashboard"
 KB '/api/saved_objects/visualization/sentora-flow-attacks' | grep -q 'vega.github.io/schema' && ok "the flow charts are Vega charts" || bad "the attacks flow chart is not a Vega chart"
 curl -sk -u "sentora-admin:$ADMINPW" -H 'x-elastic-internal-origin: kibana' "https://$IP/api/kibana/settings" | grep -q 'sentora-overview' && ok "Kibana opens on the overview" || bad "Kibana's start page was not set"
 [ "$(curl -sk -u "sentora-admin:wrong-password" -o /dev/null -w '%{http_code}' "https://$IP/api/spaces/space")" = 401 ] && ok "a wrong password is refused" || bad "a wrong Kibana password was not refused"
@@ -378,6 +378,41 @@ grep -q "^lab: 4 switch(es)" "$OUT/sw-list.txt" && grep -q "192.0.2.11" "$OUT/sw
     && ok "sentora-elk-node switches: the group, each switch and what it last sent" || bad "switches list: $(head -6 "$OUT/sw-list.txt")"
 in_box 'sentora-elk-node switches remove lab 192.0.2.10-12' > "$OUT/sw-rm.txt" 2>&1 && grep -q "Group lab: 1 switch(es) left" "$OUT/sw-rm.txt" && ! fw_has 514 192.0.2.11 udp && fw_has 514 "$GW" udp \
     && ok "sentora-elk-node switches remove: those three gone, the rest kept" || bad "switches remove: $(cat "$OUT/sw-rm.txt")"
+# sFlow from a core switch (sentora-elk-node sflow on): UDP 6343 from its address only, decoded and summed per minute by
+# the collector, then through the sflow pipeline into logs-sflow-default, which has its own keeping time and size cap
+in_box "sentora-elk-node sflow on $GW" > "$OUT/sflow-on.txt" 2>&1 && grep -q "sflow destination .* 6343" "$OUT/sflow-on.txt" && grep -q "sflow sample 16384" "$OUT/sflow-on.txt" \
+    && ok "sentora-elk-node sflow on: switched on, with the switch's lines" || bad "sflow on: $(tail -5 "$OUT/sflow-on.txt")"
+for _ in $(seq 1 30); do in_box 'ss -lun | grep -q ":6343 "' && break; sleep 2; done
+in_box 'systemctl is-active sentora-elk-sflow' | grep -qx active && in_box 'systemctl is-enabled sentora-elk-sflow-trim.timer' | grep -qx enabled \
+    && ok "the collector runs, the size cap's timer is on" || bad "sflow service: $(in_box 'systemctl status sentora-elk-sflow --no-pager -n 8' | tail -8)"
+fw_has 6343 "$GW" udp && ok "the firewall lets only that switch reach UDP 6343" || bad "no 6343/udp rule for $GW"
+# (one datagram from inside the node itself, 127.0.0.1, which is not listed: refused)
+docker cp "$REPO/tests/elk/sflowsend.py" "$NAME:/root/sflowsend.py"
+in_box 'python3 -I /root/sflowsend.py 127.0.0.1 6343 1' > /dev/null 2>&1
+# (the sums go once a minute, and Logstash was restarted: the switch keeps sending, as a real one does)
+n=0
+for _ in $(seq 1 60); do
+    python3 -I "$REPO/tests/elk/sflowsend.py" "$IP" 6343 4 > /dev/null 2>&1
+    sleep 5
+    n=$(cnt 'logs-sflow-*' '{"query":{"bool":{"filter":[{"term":{"source.ip":"172.16.0.50"}},{"term":{"destination.port":443}},{"term":{"network.service":"tcp/443"}},{"term":{"observer.ip":"'"$GW"'"}},{"term":{"sflow.sampling_rate":16384}},{"term":{"network.vlan.id":"10"}}]}}}')
+    [ "${n:-0}" -ge 1 ] && break
+done
+[ "${n:-0}" -ge 1 ] && ok "sFlow samples arrive summed per minute: from, to, service, VLAN, the switch's rate" || bad "no sFlow record ($(in_box 'cat /var/lib/sentora-elk-sflow/status.json; journalctl -u sentora-elk-sflow -n 5 --no-pager' | tail -6))"
+b=$(es "'https://127.0.0.1:9200/logs-sflow-*/_search?size=1' -d '{\"query\":{\"term\":{\"network.service\":\"tcp/443\"}}}'" | sed -n 's/.*"bytes":\([0-9]*\).*/\1/p' | head -1)
+[ -n "$b" ] && [ $((b % (1514 * 16384))) = 0 ] && ok "bytes are the sampled frames times the rate ($b)" || bad "sFlow bytes: $b"
+[ "$(cnt 'logs-sflow-*' '{"query":{"bool":{"filter":[{"term":{"network.type":"ipv6"}},{"term":{"destination.port":53}},{"term":{"network.transport":"udp"}}]}}}')" -ge 1 ] \
+    && ok "IPv6 in an expanded flow sample is read too" || bad "the IPv6 sample was not read"
+es 'https://127.0.0.1:9200/logs-sflow-default/_settings' | grep -q '"name":"sentora-sflow"' && ok "sFlow has its own keeping time" || bad "logs-sflow-default is not under sentora-sflow"
+in_box 'sentora-elk-node sflow' > "$OUT/sflow.txt" 2>&1
+grep -q "$GW .*last sample: 20" "$OUT/sflow.txt" && grep -q "refused (not in the list): 127.0.0.1" "$OUT/sflow.txt" && grep -q "stored: [1-9]" "$OUT/sflow.txt" \
+    && ok "sentora-elk-node sflow: the switch's last sample, what is stored, and the address it refused" || bad "sflow status: $(cat "$OUT/sflow.txt")"
+in_box 'sentora-elk-node sources' | grep -q "^sflow  *on ($GW)   last sample: 20" && ok "sentora-elk-node sources lists sFlow with its last sample" || bad "sources has no sflow line"
+in_box 'sentora-elk-node sflow keep 7' | grep -q "kept 7 days" && es 'https://127.0.0.1:9200/_ilm/policy/sentora-sflow' | grep -q '"min_age":"7d"' \
+    && ok "sentora-elk-node sflow keep 7: its own keeping time changed" || bad "sflow keep did not change the policy"
+in_box 'sentora-elk-node sflow cap 5' | grep -q "at most 5 GB" && [ "$(cnt 'logs-sflow-*' '{"query":{"match_all":{}}}')" -ge 1 ] \
+    && ok "sentora-elk-node sflow cap 5: set, nothing deleted below it" || bad "sflow cap"
+in_box 'sentora-elk-node sflow off' > /dev/null 2>&1; sleep 3
+! in_box 'systemctl is-active sentora-elk-sflow' | grep -qx active && ! fw_has 6343 "$GW" udp && ok "sentora-elk-node sflow off: the collector stopped, the port closed" || bad "sflow off left it running or open"
 # Active Directory: a domain controller's Winlogbeat on 6518 (TLS both ways); Filebeat stands in for it (the same protocol)
 in_box "sentora-elk-node windows $GW" > "$OUT/windows-on.txt" 2>&1 && grep -q "sentora-dc-$GW.ps1" "$OUT/windows-on.txt" && ok "sentora-elk-node windows: switched on, with the setup script" || bad "windows on: $(tail -5 "$OUT/windows-on.txt")"
 in_box "stat -c %a /root/sentora-dc-$GW.ps1" | grep -qx 600 && in_box "grep -q 'BEGIN PRIVATE KEY' /root/sentora-dc-$GW.ps1 && grep -q ':6518' /root/sentora-dc-$GW.ps1" \

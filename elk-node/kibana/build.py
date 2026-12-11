@@ -1504,13 +1504,19 @@ FLOWS = {
 FLOWS["sentora-flow-ad"] = sankey("Failed logons: from where \u2192 account \u2192 why", "logs-windows-*",
                                   [{"term": {"event.outcome": "failure"}}, {"exists": {"field": "windows.reason"}}],
                                   ["windows.from", "user.name", "windows.reason"], (10, 10, 6))
-FLOW_PLACES = [("sentora-flow-attacks", 0, 2, 24, 22), ("sentora-flow-ad", 24, 2, 24, 22), ("sentora-flow-visits", 0, 24, 24, 22), ("sentora-flow-internet", 24, 24, 24, 22)]
+# (sFlow from a core switch: the traffic itself, estimated from its samples; sentora-elk-node sflow on ADDRESS)
+FLOWS["sentora-flow-network"] = sankey("Network (sFlow): from \u2192 to \u2192 service (data)", "logs-sflow-*",
+                                       [{"exists": {"field": "network.bytes"}}],
+                                       ["source.ip", "destination.ip", "network.service"], (12, 12, 8), "network.bytes", "B")
+FLOW_PLACES = [("sentora-flow-attacks", 0, 2, 24, 22), ("sentora-flow-ad", 24, 2, 24, 22), ("sentora-flow-visits", 0, 24, 24, 22), ("sentora-flow-internet", 24, 24, 24, 22),
+               ("sentora-flow-network", 0, 46, 48, 24)]
 BOARDS["sentora-flows"] = build_src("sentora-flows", "Flows", [
     [(48, 1, note(" "))]])
 BOARDS["sentora-flows"]["panels"] = BOARDS["sentora-flows"]["panels"][:1] + [
-    {"type": "markdown", "grid": {"x": 0, "y": 46, "w": 48, "h": 2}, "config": {"content":
+    {"type": "markdown", "grid": {"x": 0, "y": 70, "w": 48, "h": 2}, "config": {"content":
         "Each band runs from where something comes from to where it went: the wider, the more. Point at a band for its number. "
-        "Attacks: failed logins, the web firewall, FortiGate attacks and bans (inside addresses left out). Internet: data moved through the FortiGate."}}]
+        "Attacks: failed logins, the web firewall, FortiGate attacks and bans (inside addresses left out). Internet: data moved through the FortiGate. "
+        "Network: the core switch's traffic from its sFlow samples (bytes are estimates: each sample stands for as many packets as the sampling rate)."}}]
 
 
 if __name__ == "__main__":

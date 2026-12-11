@@ -24,6 +24,9 @@
 #                                        addresses only
 #   sentora-elk-node switches remove GROUP [ADDRESS...]   drop those switches (or the whole group)
 #   sentora-elk-node switches            each group, its switches and when each last sent something
+#   sentora-elk-node sflow on ADDRESS... a switch's sFlow (a core switch; run again to add more): UDP 6343, from those
+#                                        addresses only, summed per minute; kept 14 days and at most 20 GB (sflow keep DAYS,
+#                                        sflow cap GB); sentora-elk-node sflow off [ADDRESS] stops it, sflow shows what came
 #   sentora-elk-node aruba-api ADDRESS USER   a Mobility Controller's REST API (a read-only user), every 5 minutes (run once
 #                                        for each controller): access points, radios (channel, how busy, noise), each
 #                                        phone's signal and retries
@@ -79,7 +82,7 @@ pipelines() {
         else
             rm -f /etc/logstash/sources.d/windows.conf
         fi
-        for s in fortigate veeam vsphere aruba; do
+        for s in fortigate veeam vsphere aruba sflow; do
             if [ -s "$SRC/$s" ] && [ -f "$C/files/$s.conf" ]; then
                 install -m 640 -o root -g logstash "$C/files/$s.conf" "/etc/logstash/sources.d/$s.conf"
                 echo "- pipeline.id: $s"
@@ -259,9 +262,32 @@ UNIT_EOF
 # which sources are on, for the alerts service (the panel shows it): on or off only, no addresses
 publish() {
     local s out='{'
-    for s in fortigate veeam m365 windows vsphere aruba; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
+    for s in fortigate veeam m365 windows vsphere aruba sflow; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
     out="${out%, }}"
     [ -d /etc/sentora-elk-alerts ] && { printf '%s\n' "$out" > /etc/sentora-elk-alerts/sources.json; chown root:sentora-elk-alerts /etc/sentora-elk-alerts/sources.json; chmod 640 /etc/sentora-elk-alerts/sources.json; }
+}
+
+# when the collector last had a datagram from that switch (its status file, written each minute)
+sflow_last() {
+    python3 -I -c 'import json,sys,time
+try:
+    g = json.load(open("/var/lib/sentora-elk-sflow/status.json"))["agents"].get(sys.argv[1])
+except (OSError, ValueError, KeyError):
+    g = None
+print(time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(g["last"])) + " (%d samples since the collector started)" % g["samples"] if g and g.get("last") else "nothing yet")' "$1"
+}
+
+# the sFlow collector: its list of switches (root's; its user reads it), on while there is one, and the size cap's timer
+sflow_service() {
+    if [ -s "$SRC/sflow" ] && [ -f /etc/systemd/system/sentora-elk-sflow.service ]; then
+        install -m 640 -o root -g sentora-elk-sflow "$SRC/sflow" /etc/sentora-elk-sflow/agents
+        systemctl enable sentora-elk-sflow sentora-elk-sflow-trim.timer > /dev/null 2>&1
+        systemctl restart sentora-elk-sflow; systemctl start sentora-elk-sflow-trim.timer
+    else
+        systemctl disable --now sentora-elk-sflow sentora-elk-sflow-trim.timer > /dev/null 2>&1
+        [ -d /etc/sentora-elk-sflow ] && install -m 640 -o root -g sentora-elk-sflow /dev/null /etc/sentora-elk-sflow/agents 2> /dev/null
+    fi
+    return 0
 }
 
 apply() {
@@ -274,6 +300,7 @@ apply() {
     systemctl restart logstash
     reader
     vsphere_service
+    sflow_service
 }
 
 case "${1:-sources}" in
@@ -468,6 +495,76 @@ case "${1:-sources}" in
         else
             say "Nothing from vCenter yet. Look at: journalctl -u sentora-vsphere -n 30   and /var/log/sentora-vsphere"
         fi ;;
+    sflow)
+        act=${2:-}
+        case "$act" in
+            on)
+                shift 2; [ $# -ge 1 ] || { say "sentora-elk-node sflow on ADDRESS...   (the switch's address as this node sees it: its sFlow source address)"; exit 2; }
+                for a in "$@"; do ip_ok "$a" || { say "Not an address: $a"; exit 2; }; done
+                touch "$SRC/sflow"
+                { cat "$SRC/sflow"; printf '%s\n' "$@"; } | awk 'NF && !seen[$1]++ {print $1}' > "$SRC/sflow.new"; mv "$SRC/sflow.new" "$SRC/sflow"; chmod 600 "$SRC/sflow"
+                apply || exit 1
+                me=$(hostname -I 2> /dev/null | awk '{print $1}')
+                say "The node takes sFlow on UDP 6343 from: $(paste -sd' ' "$SRC/sflow")   (kept $(cat $C/sflow-days 2> /dev/null || echo 14) days, at most $(cat $C/sflow-cap 2> /dev/null || echo 20) GB)"
+                say "  (sFlow is plain UDP, not encrypted: keep it on your own network)"
+                say ""
+                say "On an Arista switch (EOS, config mode):"
+                say "       sflow sample 16384"
+                say "       sflow destination $me 6343"
+                say "       sflow source-interface <the interface or VLAN that has the address above, e.g. Vlan1>"
+                say "       sflow run"
+                say "       write memory"
+                say "  (sflow vrf MGMT destination $me 6343 and sflow vrf MGMT source-interface Management1 when it reaches this node"
+                say "   through its management port; sFlow then runs on every Ethernet port, which is what the Flows board wants)"
+                say "On an ArubaOS-Switch (2920...):  sflow 1 destination $me 6343   then for its ports: interface 1-48 sflow 1 sampling 16384"
+                say ""
+                say "Then within a few minutes: sentora-elk-node sflow   (each switch and its last sample)" ;;
+            off)
+                b=${3:-}
+                if [ -n "$b" ]; then awk -v b="$b" '$1 != b' "$SRC/sflow" > "$SRC/sflow.new" 2> /dev/null; mv "$SRC/sflow.new" "$SRC/sflow"; else rm -f "$SRC/sflow"; fi
+                [ -s "$SRC/sflow" ] || rm -f "$SRC/sflow"
+                apply; say "sFlow${b:+ from $b} is no longer taken (what came in stays until its keeping time ends)." ;;
+            keep)
+                d=${3:-}; [[ "$d" =~ ^[0-9]{1,3}$ ]] && [ "$d" -ge 1 ] && [ "$d" -le 365 ] || { say "sentora-elk-node sflow keep DAYS (1-365; the logs' own time is sentora-elk-node retention)"; exit 2; }
+                es -X PUT https://127.0.0.1:9200/_ilm/policy/sentora-sflow --data-binary "$(sed "s/SFLOW_DAYS/$d/g" $C/files/sflow-ilm.json)" | grep -q acknowledged || { say "Elasticsearch refused it."; exit 1; }
+                echo "$d" > $C/sflow-days; say "sFlow is now kept $d days (older days go within a day)." ;;
+            cap)
+                g=${3:-}; [[ "$g" =~ ^[0-9]{1,4}$ ]] && [ "$g" -ge 1 ] || { say "sentora-elk-node sflow cap GB   (sFlow's most space on disk; the oldest days go first)"; exit 2; }
+                echo "$g" > $C/sflow-cap; say "sFlow may take at most $g GB; checked each hour."; exec "$0" sflow trim ;;
+            trim)
+                # (the timer, each hour: while sFlow takes more than its cap, the oldest day goes; today's part is closed first if it
+                # alone is too big, so its data moves on to a new part)
+                cap=$(cat $C/sflow-cap 2> /dev/null || echo 20); capb=$((cap * 1024 * 1024 * 1024))
+                for _ in $(seq 1 400); do
+                    list=$(es "https://127.0.0.1:9200/_cat/indices/.ds-logs-sflow-*?bytes=b&h=index,store.size&s=creation.date" 2> /dev/null | awk 'NF == 2')
+                    [ -n "$list" ] || exit 0
+                    tot=$(printf '%s\n' "$list" | awk '{t += $2} END {printf "%d", t}')
+                    [ "$tot" -gt "$capb" ] || exit 0
+                    if [ "$(printf '%s\n' "$list" | wc -l)" -le 1 ]; then
+                        es -X POST "https://127.0.0.1:9200/logs-sflow-default/_rollover" > /dev/null 2>&1; exit 0
+                    fi
+                    old=$(printf '%s\n' "$list" | head -1 | awk '{print $1}')
+                    [[ "$old" =~ ^\.ds-logs-sflow-[a-z0-9.-]+$ ]] || exit 1
+                    es -X DELETE "https://127.0.0.1:9200/$old" > /dev/null 2>&1 || exit 1
+                    say "sFlow above $cap GB: $old deleted."
+                done ;;
+            '')
+                [ -s "$SRC/sflow" ] || { say "sFlow is off. sentora-elk-node sflow on ADDRESS..."; exit 0; }
+                say "sFlow: kept $(cat $C/sflow-days 2> /dev/null || echo 14) days, at most $(cat $C/sflow-cap 2> /dev/null || echo 20) GB; the collector is $(systemctl is-active sentora-elk-sflow)."
+                while read -r a _; do [ -n "$a" ] && printf '  %-16s last sample: %s\n' "$a" "$(sflow_last "$a")"; done < "$SRC/sflow"
+                size=$(es "https://127.0.0.1:9200/_cat/indices/.ds-logs-sflow-*?bytes=b&h=store.size" 2> /dev/null | awk '{t += $1} END {printf "%.2f", t / 1073741824}')
+                n=$(es "https://127.0.0.1:9200/logs-sflow-*/_count" 2> /dev/null | sed -n 's/.*"count":\([0-9]*\).*/\1/p')
+                say "  stored: ${n:-0} minute sums, ${size:-0} GB"
+                python3 -I -c 'import json
+try:
+    g = json.load(open("/var/lib/sentora-elk-sflow/status.json"))
+except (OSError, ValueError):
+    g = {}
+if g.get("refused"): print("  refused (not in the list): " + ", ".join("%s (%d)" % kv for kv in list(g["refused"].items())[:5]))
+if g.get("dropped"): print("  dropped (too many at once, or Logstash away too long): %d" % g["dropped"])
+if g.get("waiting"): print("  waiting for Logstash: %d" % g["waiting"])' ;;
+            *) say "sentora-elk-node sflow [on ADDRESS... | off [ADDRESS] | keep DAYS | cap GB]"; exit 2 ;;
+        esac ;;
     switches)
         # groups of switches, kept in the Aruba list ("ADDRESS udp GROUP"): one command adds or drops a whole batch
         act=${2:-}; grp=${3:-}
@@ -678,7 +775,10 @@ print(json.dumps({"controllers": l}))' "$a" "$u" "$fp" || exit 1
         else printf '%-10s off\n' "aruba"; fi
         if [ -s "$SRC/aruba-api" ]; then
             while read -r a _; do [ -n "$a" ] && printf '%-10s on (%s)   access points, radios and clients, read every 5 minutes\n' "aruba-api" "$a"; done < "$SRC/aruba-api"
-        else printf '%-10s off\n' "aruba-api"; fi ;;
+        else printf '%-10s off\n' "aruba-api"; fi
+        if [ -s "$SRC/sflow" ]; then
+            while read -r a _; do [ -n "$a" ] && printf '%-10s on (%s)   last sample: %s\n' "sflow" "$a" "$(sflow_last "$a")"; done < "$SRC/sflow"
+        else printf '%-10s off\n' "sflow"; fi ;;
     refresh)
         # (the installer's --update: the newest pipelines and settings for what is on)
         apply > /dev/null ;;

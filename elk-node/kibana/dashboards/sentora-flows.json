@@ -249,13 +249,13 @@
   },
   {
    "config": {
-    "content": "Each band runs from where something comes from to where it went: the wider, the more. Point at a band for its number. Attacks: failed logins, the web firewall, FortiGate attacks and bans (inside addresses left out). Internet: data moved through the FortiGate."
+    "content": "Each band runs from where something comes from to where it went: the wider, the more. Point at a band for its number. Attacks: failed logins, the web firewall, FortiGate attacks and bans (inside addresses left out). Internet: data moved through the FortiGate. Network: the core switch's traffic from its sFlow samples (bytes are estimates: each sample stands for as many packets as the sampling rate)."
    },
    "grid": {
     "h": 2,
     "w": 48,
     "x": 0,
-    "y": 46
+    "y": 70
    },
    "type": "markdown"
   }

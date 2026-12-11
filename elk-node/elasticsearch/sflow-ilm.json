@@ -1,0 +1,23 @@
+{
+  "policy": {
+    "_meta": {
+      "description": "Sentora Elk node: sFlow, kept SFLOW_DAYS days (sentora-elk-node sflow keep DAYS); a part a day, so the size cap can drop the oldest"
+    },
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_age": "1d",
+            "max_primary_shard_size": "2gb"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "SFLOW_DAYSd",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}

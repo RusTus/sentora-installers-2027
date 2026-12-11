@@ -1009,3 +1009,4 @@ Ubuntu's updates cover PHP 8.5, Apache, MySQL, Postfix, Dovecot, BIND, ProFTPD, 
 - Elk node: a Veeam malware scan starting or finishing (events 42200, 42210) is no longer an alert; only Veeam's "malware activity detected" (41600) is
 - Elk node: the update no longer prints "ERROR: Bad source address" at Other sources when several FortiGates are on (the firewall is made once, by its own step, with the new command); its "On:" list names each source once
 - Elk node: switch groups (sentora-elk-node switches add GROUP ADDRESS... with ranges and networks, remove, list): plain syslog over UDP 514 and 6519 from those switches only; Arista EOS and ProCurve 2610 lines read for the Switches board
+- Elk node: sFlow input (sentora-elk-node sflow on ADDRESS..., off, keep DAYS, cap GB): sFlow v5 from listed switches only on UDP 6343, summed per minute into logs-sflow-* (kept 14 days, at most 20 GB by default), a Network (sFlow) chart on the Flows dashboard

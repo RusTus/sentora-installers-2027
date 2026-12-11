@@ -1,0 +1,98 @@
+{
+  "index_patterns": [
+    "logs-sflow-*"
+  ],
+  "data_stream": {},
+  "priority": 250,
+  "composed_of": [
+    "logs@mappings",
+    "logs@settings",
+    "ecs@mappings"
+  ],
+  "_meta": {
+    "description": "Sentora Elk node: sFlow from the switches, summed per minute (sentora-elk-node sflow); its own keeping time"
+  },
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "sentora-sflow",
+      "index.number_of_replicas": 0,
+      "index.default_pipeline": "logs@default-pipeline"
+    },
+    "mappings": {
+      "properties": {
+        "sflow": {
+          "properties": {
+            "samples": {
+              "type": "long"
+            },
+            "sampling_rate": {
+              "type": "long"
+            },
+            "in_if": {
+              "type": "long"
+            },
+            "out_if": {
+              "type": "long"
+            }
+          }
+        },
+        "network": {
+          "properties": {
+            "bytes": {
+              "type": "long"
+            },
+            "packets": {
+              "type": "long"
+            },
+            "service": {
+              "type": "keyword"
+            },
+            "transport": {
+              "type": "keyword"
+            },
+            "type": {
+              "type": "keyword"
+            },
+            "iana_number": {
+              "type": "keyword"
+            },
+            "vlan": {
+              "properties": {
+                "id": {
+                  "type": "keyword"
+                }
+              }
+            }
+          }
+        },
+        "source": {
+          "properties": {
+            "ip": {
+              "type": "ip"
+            },
+            "port": {
+              "type": "long"
+            }
+          }
+        },
+        "destination": {
+          "properties": {
+            "ip": {
+              "type": "ip"
+            },
+            "port": {
+              "type": "long"
+            }
+          }
+        },
+        "observer": {
+          "properties": {
+            "ip": {
+              "type": "ip"
+            }
+          }
+        }
+      }
+    }
+  }
+}
