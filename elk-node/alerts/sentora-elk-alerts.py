@@ -38,6 +38,7 @@ LIMITS = {
     "mail_queue": 200,       # mails waiting to go
     "cpu_pct": 90,           # CPU busy, % on average over the last 15 minutes
     "failed_logins": 100,    # failed logins (SSH, panel, mail, FTP) in 15 minutes
+    "wan_loss_pct": 5,       # FortiGate: an internet line losing this % of packets on average over 15 minutes (3 checks or more)
     "waf_blocked": 200,      # requests the web firewall stopped in 15 minutes
     "bounces": 50,           # mails bounced in an hour
     "quiet_minutes": 30,     # no log line from the panel for this long (while there were lines the day before)
@@ -385,6 +386,23 @@ def check():
                       "%s changed %s%s on the FortiGate %s (%s, through %s): %s. Check it was meant."
                       % (who[:80], path[:120], (" " + str(f.get("cfgobj"))[:80]) if f.get("cfgobj") else "", (h["_source"].get("observer") or {}).get("name", ""),
                          at_utc(h["_source"].get("@timestamp")), str(f.get("ui") or "?")[:80], str(f.get("msg") or "")[:250]), "sentora-threats"))
+    # an internet line losing packets: the SD-WAN health checks' average over the last 15 minutes, per FortiGate and line
+    # (a line that is down counts as 100% lost); a single bad check is not "sustained", so 3 checks or more
+    r = search("logs-fortigate-*", {"size": 0, "query": {"bool": {"filter": [{"range": {"@timestamp": {"gte": "now-15m"}}},
+        {"exists": {"field": "fortigate.wan.loss_pct"}}]}}, "aggs": {"l": {"terms": {"field": "fortigate.wan.line", "size": 50},
+        "aggs": {"loss": {"avg": {"field": "fortigate.wan.loss_pct"}}, "lat": {"avg": {"field": "fortigate.wan.latency_ms"}},
+                 "chk": {"terms": {"field": "fortigate.wan.check", "size": 3}}}}}})
+    for b in r.get("aggregations", {}).get("l", {}).get("buckets", []):
+        loss = (b.get("loss") or {}).get("value")
+        if loss is None or b["doc_count"] < 3 or loss < L["wan_loss_pct"]:
+            continue
+        lat = (b.get("lat") or {}).get("value")
+        chk = ", ".join(str(c["key"]) for c in (b.get("chk") or {}).get("buckets", [])) or "?"
+        found.append(("wan-loss:" + slug(b["key"]), "outage" if loss >= 50 else "warning",
+                      "Internet line %s: %.0f%% packet loss" % (b["key"], loss),
+                      "The FortiGate's health check (%s) on %s lost %.1f%% of its packets on average over the last 15 minutes "
+                      "(%d checks%s). Calls and video break up from about 2%%; check the line and the provider."
+                      % (chk[:80], b["key"], loss, b["doc_count"], (", latency %.0f ms" % lat) if lat is not None else ""), "sentora-wan"))
     # an admin login on the FortiGate that worked (the failures are noise: its admin page faces the internet);
     # from outside the own networks it matters more
     r = search("logs-fortigate-*", {"size": 100, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "user.name", "source.ip", "fgt.ui", "fgt.user", "observer.name"],

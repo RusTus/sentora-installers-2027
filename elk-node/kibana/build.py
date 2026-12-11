@@ -444,14 +444,14 @@ BOARDS["sentora-speed"] = build("sentora-speed", "Website speed", [
 SOURCES = [("sentora-today", "Today"), ("sentora-week", "Week"), ("sentora-flows", "Flows"), ("sentora-serverwall", "Server wall"), ("sentora-backupwall", "Backup wall"),
            ("sentora-netwall", "Network wall"), ("sentora-secwall", "Security wall"), ("sentora-m365wall", "Microsoft 365 wall"), ("sentora-saleswall", "Sales wall"), ("sentora-adwall", "AD wall"), ("sentora-vswall", "vSphere wall"),
            ("sentora-overview", "Panel: Overview"), ("sentora-attackers", "Attackers"),
-           ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"), ("sentora-blocked", "FortiGate: blocked"),
+           ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"), ("sentora-blocked", "FortiGate: blocked"), ("sentora-wan", "Internet lines"),
            ("sentora-internet", "Internet use"), ("sentora-veeam", "Veeam backups"), ("sentora-coverage", "Backup coverage"),
            ("sentora-ad", "Active Directory"), ("sentora-vsphere", "vSphere"), ("sentora-wifiwall", "Wi-Fi wall"), ("sentora-wifi", "Wi-Fi"), ("sentora-wifihealth", "Wi-Fi health"),
            ("sentora-switches", "Switches"), ("sentora-m365", "Microsoft 365"), ("sentora-shop", "Online store"), ("sentora-funnel", "Store funnel")]
 FGT = {"type": "data_view_reference", "ref_id": "sentora-fortigate"}
 VEEAM = {"type": "data_view_reference", "ref_id": "sentora-veeam"}
 M365 = {"type": "data_view_reference", "ref_id": "sentora-m365"}
-NAMES.update({"url.domain": "Site", "fortigate.category": "Category", "network.application": "App", "fortigate.appcat": "Kind of app",
+NAMES.update({"fortigate.wan.line": "Line", "fortigate.wan.check": "Health check", "url.domain": "Site", "fortigate.category": "Category", "network.application": "App", "fortigate.appcat": "Kind of app",
               "fortigate.threat": "Threat", "fortigate.vpn.tunnel": "Kind of tunnel", "fortigate.vpn.name": "Tunnel", "source.geo.country_name": "Country", "source.geo.country_iso_code": "Country", "observer.name": "Device",
               "veeam_job.name": "Job", "veeam_job.why": "Why", "m365.reason": "Why", "veeam_repo.name": "Repository", "veeam_job.result": "Result", "host.name": "Machine", "m365.app": "App", "error.message": "Why",
               "m365.issue.service": "Service", "m365.issue.title": "Problem", "m365.client_app": "Client", "fortigate.subtype": "Kind",
@@ -1226,6 +1226,31 @@ BOARDS["sentora-blocked"] = build_src("sentora-blocked", "FortiGate: blocked at 
                   "Filter one FortiGate by clicking its name in the device table. Nothing here sends an alert."))],
 ])
 BOARDS["sentora-blocked"]["time_range"] = {"from": "now-7d", "to": "now"}
+
+# The internet lines (FortiGate SD-WAN health checks and link monitors): loss, latency, jitter and MOS per line, each
+# line named "FortiGate interface" (fortigate.wan.line), so every site's lines show side by side. Needs on the FortiGate:
+# the health checks' sla-pass-log-period / sla-fail-log-period (else it logs only when a line changes state).
+WANQ = 'event.category : "wan-health"'
+D1 = {"type": "number", "decimals": 1}
+BOARDS["sentora-wan"] = build_src("sentora-wan", "FortiGate: internet lines", [
+    [(48, 11, lastd("Each internet line now (its newest check)", FGT, WANQ, [("fortigate.wan.loss_pct", "Loss %", D1), ("fortigate.wan.latency_ms", "Latency ms", D1),
+                                                                    ("fortigate.wan.jitter_ms", "Jitter ms", D1), ("fortigate.wan.mos", "MOS", D1),
+                                                                    ("fortigate.wan.status", "State", None), ("fortigate.wan.check", "Health check", None)],
+                    ["fortigate.wan.line"], 30))],
+    [(48, 12, overtime("Packet loss by line (%, average)", FGT, WANQ, [{"operation": "average", "field": "fortigate.wan.loss_pct", "label": "Loss %", "format": D1}],
+                       "fortigate.wan.line", 10))],
+    [(24, 12, overtime("Latency by line (ms, average)", FGT, WANQ, [{"operation": "average", "field": "fortigate.wan.latency_ms", "label": "ms", "format": D1}],
+                       "fortigate.wan.line", 10)),
+     (24, 12, overtime("Jitter by line (ms, average)", FGT, WANQ, [{"operation": "average", "field": "fortigate.wan.jitter_ms", "label": "ms", "format": D1}],
+                       "fortigate.wan.line", 10))],
+    [(24, 12, overtime("Call quality by line (MOS, 1 to 5, average)", FGT, WANQ, [{"operation": "average", "field": "fortigate.wan.mos", "label": "MOS", "format": D1}],
+                       "fortigate.wan.line", 10)),
+     (24, 12, counts("Lines down or out of SLA", FGT, WANQ + ' and fortigate.wan.status : "down"', ["fortigate.wan.line", "fortigate.wan.check"], 20))],
+    [(48, 3, note("From the FortiGates' SD-WAN health checks and link monitors. Each line is its FortiGate and interface. A check logs its "
+                  "figures only when told to: config system sdwan, config health-check, edit NAME, set sla-pass-log-period 300, "
+                  "set sla-fail-log-period 60. An alert comes when a line loses 5% or more over 15 minutes (alerts set wan_loss_pct)."))],
+])
+BOARDS["sentora-wan"]["time_range"] = {"from": "now-24h", "to": "now"}
 
 BOARDS["sentora-wifi"] = build_src("sentora-wifi", "Wi-Fi", [
     [(8, 6, tile("On the Wi-Fi now", ARU, CLI + NOW10, UNIQ("client.mac"), {"type": "static", "color": BLUE})),

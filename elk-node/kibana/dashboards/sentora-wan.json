@@ -1,0 +1,626 @@
+{
+ "description": "Made by the Sentora Elk node installer; a copy with another name keeps your own changes (an update replaces this one).",
+ "panels": [
+  {
+   "config": {
+    "layout": "horizontal",
+    "links": [
+     {
+      "destination": "sentora-today",
+      "label": "Today",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-week",
+      "label": "Week",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-flows",
+      "label": "Flows",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-serverwall",
+      "label": "Server wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-backupwall",
+      "label": "Backup wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-netwall",
+      "label": "Network wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-secwall",
+      "label": "Security wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365wall",
+      "label": "Microsoft 365 wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-saleswall",
+      "label": "Sales wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-adwall",
+      "label": "AD wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vswall",
+      "label": "vSphere wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-overview",
+      "label": "Panel: Overview",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-attackers",
+      "label": "Attackers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-fortigate",
+      "label": "FortiGate: web",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vpn",
+      "label": "FortiGate: VPN",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-threats",
+      "label": "FortiGate: threats",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-blocked",
+      "label": "FortiGate: blocked",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wan",
+      "label": "Internet lines",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-internet",
+      "label": "Internet use",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-veeam",
+      "label": "Veeam backups",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-coverage",
+      "label": "Backup coverage",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-ad",
+      "label": "Active Directory",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vsphere",
+      "label": "vSphere",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifiwall",
+      "label": "Wi-Fi wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifi",
+      "label": "Wi-Fi",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifihealth",
+      "label": "Wi-Fi health",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-switches",
+      "label": "Switches",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365",
+      "label": "Microsoft 365",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-shop",
+      "label": "Online store",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-funnel",
+      "label": "Store funnel",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     }
+    ]
+   },
+   "grid": {
+    "h": 2,
+    "w": 48,
+    "x": 0,
+    "y": 0
+   },
+   "type": "links"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-fortigate",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "field": "fortigate.wan.loss_pct",
+      "format": {
+       "decimals": 1,
+       "type": "number"
+      },
+      "label": "Loss %",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "fortigate.wan.latency_ms",
+      "format": {
+       "decimals": 1,
+       "type": "number"
+      },
+      "label": "Latency ms",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "fortigate.wan.jitter_ms",
+      "format": {
+       "decimals": 1,
+       "type": "number"
+      },
+      "label": "Jitter ms",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "fortigate.wan.mos",
+      "format": {
+       "decimals": 1,
+       "type": "number"
+      },
+      "label": "MOS",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "fortigate.wan.status",
+      "label": "State",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "fortigate.wan.check",
+      "label": "Health check",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     }
+    ],
+    "query": {
+     "expression": "event.category : \"wan-health\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "fortigate.wan.line"
+      ],
+      "label": "Line",
+      "limit": 30,
+      "operation": "terms",
+      "rank_by": {
+       "direction": "asc",
+       "type": "alphabetical"
+      }
+     }
+    ],
+    "title": "Each internet line now (its newest check)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 11,
+    "w": 48,
+    "x": 0,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "fortigate.wan.line"
+       ],
+       "label": "Line",
+       "limit": 10,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-fortigate",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "fortigate.wan.loss_pct",
+        "format": {
+         "decimals": 1,
+         "type": "number"
+        },
+        "label": "Loss %",
+        "operation": "average"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.category : \"wan-health\"",
+     "language": "kql"
+    },
+    "title": "Packet loss by line (%, average)",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 12,
+    "w": 48,
+    "x": 0,
+    "y": 13
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "fortigate.wan.line"
+       ],
+       "label": "Line",
+       "limit": 10,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-fortigate",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "fortigate.wan.latency_ms",
+        "format": {
+         "decimals": 1,
+         "type": "number"
+        },
+        "label": "ms",
+        "operation": "average"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.category : \"wan-health\"",
+     "language": "kql"
+    },
+    "title": "Latency by line (ms, average)",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 25
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "fortigate.wan.line"
+       ],
+       "label": "Line",
+       "limit": 10,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-fortigate",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "fortigate.wan.jitter_ms",
+        "format": {
+         "decimals": 1,
+         "type": "number"
+        },
+        "label": "ms",
+        "operation": "average"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.category : \"wan-health\"",
+     "language": "kql"
+    },
+    "title": "Jitter by line (ms, average)",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 25
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "fortigate.wan.line"
+       ],
+       "label": "Line",
+       "limit": 10,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-fortigate",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "fortigate.wan.mos",
+        "format": {
+         "decimals": 1,
+         "type": "number"
+        },
+        "label": "MOS",
+        "operation": "average"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.category : \"wan-health\"",
+     "language": "kql"
+    },
+    "title": "Call quality by line (MOS, 1 to 5, average)",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 37
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-fortigate",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.category : \"wan-health\" and fortigate.wan.status : \"down\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "fortigate.wan.line"
+      ],
+      "label": "Line",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "fortigate.wan.check"
+      ],
+      "label": "Health check",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Lines down or out of SLA",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 37
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "content": "From the FortiGates' SD-WAN health checks and link monitors. Each line is its FortiGate and interface. A check logs its figures only when told to: config system sdwan, config health-check, edit NAME, set sla-pass-log-period 300, set sla-fail-log-period 60. An alert comes when a line loses 5% or more over 15 minutes (alerts set wan_loss_pct)."
+   },
+   "grid": {
+    "h": 3,
+    "w": 48,
+    "x": 0,
+    "y": 49
+   },
+   "type": "markdown"
+  }
+ ],
+ "refresh_interval": {
+  "pause": false,
+  "value": 60000
+ },
+ "time_range": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "title": "Sentora: FortiGate: internet lines"
+}

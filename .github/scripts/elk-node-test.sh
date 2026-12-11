@@ -133,7 +133,7 @@ for _ in $(seq 1 40); do curl -sk -o /dev/null -w '%{http_code}' "https://$IP/lo
 echo | openssl s_client -connect "$IP:443" -CAfile "$W/node-ca.crt" -verify_return_error > /dev/null 2>&1 && ok "Kibana's certificate is signed by the node's own authority" || bad "Kibana's certificate is not the node's"
 KB() { local p=$1; shift; curl -sk -u "sentora-admin:$ADMINPW" -H 'elastic-api-version: 2023-10-31' "$@" "https://$IP$p"; }
 D=$(KB '/api/dashboards?per_page=50')
-for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
+for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-wan sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
 KB '/api/saved_objects/dashboard/sentora-worldmap' | grep -q 'sentora-world-map' && ok "the world map is on its dashboard" || bad "the world map is not on the World map dashboard"
 [ "$(KB '/api/saved_objects/dashboard/sentora-flows' | grep -o '"id":"sentora-flow-[a-z]*"' | sort -u | wc -l)" = 5 ] && ok "the five flow charts are on the Flows dashboard" || bad "the flow charts are not on the Flows dashboard"
 KB '/api/saved_objects/visualization/sentora-flow-attacks' | grep -q 'vega.github.io/schema' && ok "the flow charts are Vega charts" || bad "the attacks flow chart is not a Vega chart"
@@ -282,8 +282,13 @@ for line in open(sys.argv[1]):
     sys.stdout.write(line.replace("date=TODAY", "date=" + t.strftime("%Y-%m-%d")).replace("time=AGO%d " % m, "time=" + t.strftime("%H:%M:%S") + " "))' \
     "$REPO/tests/elk/fortigate-alerts.txt" > "$W/fgt-alerts.txt"
 python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6516 "$W/node-ca.crt" "$W/fgt.crt" "$W/fgt.key" "$W/fgt-alerts.txt" > "$OUT/fgt-alerts-send.txt" 2>&1
-n=$(waitcnt 'logs-fortigate-*' '{"query":{"match_all":{}}}' 25)
-[ "$n" = 25 ] && ok "the FortiGate's 10 lines for the alerts arrived" || bad "FortiGate alert lines: $n of 25 ($(cat "$OUT/fgt-alerts-send.txt"))"
+n=$(waitcnt 'logs-fortigate-*' '{"query":{"match_all":{}}}' 31)
+[ "$n" = 31 ] && ok "the FortiGate's 16 lines for the alerts arrived" || bad "FortiGate alert lines: $n of 31 ($(cat "$OUT/fgt-alerts-send.txt"))"
+# (internet lines: SD-WAN SLA information with its figures, a percent sign too, and a link monitor going dead)
+[ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"event.category":"wan-health"}},{"term":{"fortigate.wan.line":"FGT-OFFICE wan1"}},{"range":{"fortigate.wan.loss_pct":{"gte":18}}},{"range":{"fortigate.wan.latency_ms":{"gt":38}}},{"exists":{"field":"fortigate.wan.mos"}},{"term":{"fortigate.wan.check":"Internet"}}]}}}')" = 4 ] \
+    && [ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"fortigate.wan.line":"FGT-OFFICE wan2"}},{"term":{"fortigate.wan.loss_pct":0}},{"term":{"fortigate.wan.status":"up"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"fortigate.wan.line":"FGT-OFFICE wan3"}},{"term":{"fortigate.wan.status":"down"}},{"term":{"fortigate.wan.loss_pct":100}}]}}}')" = 1 ] \
+    && ok "internet lines: loss, latency, jitter and MOS per line; a link monitor going dead" || bad "SD-WAN lines: $(es "'https://127.0.0.1:9200/logs-fortigate-*/_search?q=event.category:wan-health&size=6&filter_path=hits.hits._source.fortigate.wan'")"
 # ("Admin login disabled": a lockout after too many tries, not a login)
 [ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"event.category":"admin-login"}},{"term":{"event.action":"admin-lockout"}},{"term":{"event.outcome":"failure"}}]}}}')" = 1 ] \
     && ok "an admin lockout is read as a failure" || bad "the admin lockout was not read as a failure"
@@ -304,6 +309,8 @@ if [ "$(cnt 'logs-fortigate-*' '{"query":{"bool":{"filter":[{"term":{"user.name"
 else
     echo "  note the address's country was not found (no GeoIP database here): the outside-country alert not checked"
 fi
+grep -q "Internet line FGT-OFFICE wan1: 20% packet loss" "$OUT/fgt-alerts.txt" && ! grep -q -e "FGT-OFFICE wan2" -e "FGT-OFFICE wan3" "$OUT/fgt-alerts.txt" \
+    && ok "an internet line losing 20% over 15 minutes is an alert; a good line and an old outage are not" || bad "line loss alert: $(grep -i "internet line" "$OUT/fgt-alerts.txt")"
 grep -q -e "admin login: admin from 45.155.205.3" -e "45.155.205.4" "$OUT/fgt-alerts.txt" && bad "a failed admin login or a lockout made an alert" || ok "failed admin logins and lockouts make no alert (the admin page faces the internet)"
 in_box 'sentora-elk-node fortigate off 192.0.2.77 > /dev/null; sentora-elk-node sources' > "$OUT/sources-1.txt" 2>&1
 [ "$(grep -c '^fortigate  *on' "$OUT/sources-1.txt")" = 1 ] && grep -q "^fortigate  *on ($GW)" "$OUT/sources-1.txt" && ! fw_has 6516 192.0.2.77 \

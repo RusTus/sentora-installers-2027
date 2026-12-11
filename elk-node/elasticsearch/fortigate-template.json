@@ -75,6 +75,34 @@
             },
             "hour_n": {
               "type": "integer"
+            },
+            "wan": {
+              "properties": {
+                "interface": {
+                  "type": "keyword"
+                },
+                "check": {
+                  "type": "keyword"
+                },
+                "line": {
+                  "type": "keyword"
+                },
+                "status": {
+                  "type": "keyword"
+                },
+                "latency_ms": {
+                  "type": "float"
+                },
+                "jitter_ms": {
+                  "type": "float"
+                },
+                "loss_pct": {
+                  "type": "float"
+                },
+                "mos": {
+                  "type": "float"
+                }
+              }
             }
           }
         },
