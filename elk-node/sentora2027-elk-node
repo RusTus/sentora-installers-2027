@@ -462,6 +462,11 @@ esapi PUT /_ilm/policy/sentora-sflow "$CONF/files/sflow-ilm-now.json" | grep -q 
 for t in fortigate veeam m365 windows vsphere aruba sflow; do
     esapi PUT "/_index_template/logs-$t" "$CONF/files/$t-template.json" | grep -q '"acknowledged":true' || die "Elasticsearch refused the $t template (see $LOG)."
 done
+# (Active Directory from before processes and PowerShell were read: a new part with their field types at the next event)
+if esapi GET /_data_stream/logs-windows-default 2> /dev/null | grep -q '"name":"logs-windows-default"' \
+    && ! esapi GET '/logs-windows-default/_mapping/field/powershell.suspicious' 2> /dev/null | grep -q '"type":"boolean"'; then
+    esapi POST '/logs-windows-default/_rollover?lazy=true' > /dev/null 2>&1 || true
+fi
 # (an online store on the panel: one copy of each order, product line and search, in the index sentora-shop)
 esapi PUT /_index_template/sentora-shop "$CONF/files/shop-template.json" | grep -q '"acknowledged":true' || die "Elasticsearch refused the store's template (see $LOG)."
 # Logstash may only add lines to Sentora's logs; the administrators read them (and use Kibana) and change nothing else

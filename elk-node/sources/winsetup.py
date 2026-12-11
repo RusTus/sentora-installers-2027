@@ -14,8 +14,11 @@ ca, crt, key = (open(f).read().strip() for f in (ca_f, crt_f, key_f))
 for pem in (ca, crt, key):
     assert pem.startswith("-----BEGIN ") and "'@" not in pem
 
-# The events the dashboards use (Winlogbeat takes at most 22 ids and ranges in one list)
-IDS = "4624, 4625, 4740, 4767, 4720-4726, 4738, 4781, 4728-4729, 4732-4733, 4756-4757, 4768, 4771, 4776, 1102, 4719, 5136"
+# The events the dashboards and alerts use (Winlogbeat takes at most 22 ids and ranges in one list). Left out on purpose
+# (the owner's audit, 2026-12-11; about 60% of a DC's Security log): logoffs 4634/4647, 4689 (process ended), 4769
+# (service tickets), and logons other than at the keyboard (2) and remote desktop (10).
+IDS = ("4624, 4625, 4740, 4767, 4720-4726, 4738, 4781, 4728-4729, 4732-4733, 4756-4757, 4768, 4771, 4776, 1102, 4719, 5136, "
+       "4672, 4688, 4697-4698")
 
 YML = r"""# Sentora Elk node: Winlogbeat on this domain controller (%(dc)s), sending to the Elk node %(node)s.
 # Made by sentora-elk-node windows %(dc)s; run that again (and its new script) to change it.
@@ -30,19 +33,34 @@ winlogbeat.event_logs:
               # (computer accounts, names ending in $: machines, not people)
               - regexp:
                   winlog.event_data.TargetUserName: '\$$'
-              # (logons: only at the keyboard, unlock, remote desktop and cached; network logons are every file share)
+              # (logons: only at the keyboard and remote desktop; network logons are every file share)
               - and:
                   - equals.winlog.event_id: "4624"
                   - not:
                       or:
                         - equals.winlog.event_data.LogonType: "2"
-                        - equals.winlog.event_data.LogonType: "7"
                         - equals.winlog.event_data.LogonType: "10"
-                        - equals.winlog.event_data.LogonType: "11"
+              # (admin rights at logon: not computer accounts, SYSTEM, LOCAL SERVICE or NETWORK SERVICE)
+              - and:
+                  - equals.winlog.event_id: "4672"
+                  - or:
+                      - regexp:
+                          winlog.event_data.SubjectUserName: '\$$'
+                      - equals.winlog.event_data.SubjectUserSid: "S-1-5-18"
+                      - equals.winlog.event_data.SubjectUserSid: "S-1-5-19"
+                      - equals.winlog.event_data.SubjectUserSid: "S-1-5-20"
               # (NTLM checks: only the failed ones)
               - and:
                   - equals.winlog.event_id: "4776"
                   - equals.winlog.event_data.Status: "0x0"
+  # (a service installed: also in the System log, with the account it runs as)
+  - name: System
+    ignore_older: 72h
+    event_id: 7045
+  # (PowerShell script blocks: those Windows finds suspicious always; every one when Script Block Logging is on)
+  - name: Microsoft-Windows-PowerShell/Operational
+    ignore_older: 72h
+    event_id: 4104
 processors:
   - add_locale: ~
   - drop_fields:
@@ -112,7 +130,8 @@ Write-Host "Winlogbeat sends this domain controller's security events to %(node)
 Write-Host ''
 Write-Host 'Audit settings (Computer Configuration > Policies > Windows Settings > Security Settings > Advanced Audit Policy):'
 $need = @('Credential Validation', 'Kerberos Authentication Service', 'User Account Management',
-          'Security Group Management', 'Logon', 'Account Lockout', 'Audit Policy Change', 'Directory Service Changes')
+          'Security Group Management', 'Logon', 'Special Logon', 'Account Lockout', 'Audit Policy Change',
+          'Directory Service Changes', 'Process Creation', 'Security System Extension', 'Other Object Access Events')
 $all = & auditpol.exe /get /category:* /r | ConvertFrom-Csv
 foreach ($n in $need) {
     $row = $all | Where-Object { $_.Subcategory -eq $n } | Select-Object -First 1
@@ -120,6 +139,13 @@ foreach ($n in $need) {
     $ok = $set -match 'Success'
     Write-Host ('  {0,-36} {1}{2}' -f $n, $set, $(if ($ok) { '' } else { '   <- turn on Success and Failure' }))
 }
+# (4688 carries the command line only with this policy; PowerShell sends every script block only with Script Block Logging)
+$cmd = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Name ProcessCreationIncludeCmdLine_Enabled -ErrorAction SilentlyContinue
+Write-Host ('  {0,-36} {1}' -f 'Command line in process events', $(if ($cmd -and $cmd.ProcessCreationIncludeCmdLine_Enabled -eq 1) { 'on' } else {
+    'off   <- Administrative Templates > System > Audit Process Creation > Include command line in process creation events' }))
+$sbl = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' -Name EnableScriptBlockLogging -ErrorAction SilentlyContinue
+Write-Host ('  {0,-36} {1}' -f 'PowerShell Script Block Logging', $(if ($sbl -and $sbl.EnableScriptBlockLogging -eq 1) { 'on (every script block)' } else {
+    'off (only the suspicious ones)   <- Administrative Templates > Windows Components > Windows PowerShell > Turn on PowerShell Script Block Logging' }))
 Write-Host ''
 Write-Host "Done. On the Elk node: sentora-elk-node sources. Delete this file now (it holds this DC's key)."
 """ % {"dc": dc, "node": node, "ca": ca, "crt": crt, "key": key, "yml": YML.strip()}

@@ -70,6 +70,7 @@ WATCH = {
     "ad_groups": [],         # Active Directory: groups besides the admin groups whose new members alert (e.g. the VPN group)
     "ad_accounts": [],       # Active Directory: accounts whose password reset alerts (service and admin accounts)
     "ad_skip": [],           # Active Directory: account names not counted for failed logons (wildcards, e.g. device accounts)
+    "rdp_from": [],          # Active Directory: the addresses (or networks) remote desktop to a domain controller may come from
     "veeam_skip": [],        # Veeam: machines not watched for old backups (wildcards, e.g. a retired machine still in a job)
 }
 
@@ -135,7 +136,7 @@ def settings_set(name, values):
             except Exception:
                 sys.exit("Not a time zone: " + values[2])
             values = values[:3] + [x.upper() for x in values[3:]]
-        if name in ("vpn_skip", "home_nets"):
+        if name in ("vpn_skip", "home_nets", "rdp_from"):
             import ipaddress
             for x in values:
                 try:
@@ -408,16 +409,32 @@ def check():
 
     vpn_checks(L, W, found)
 
-    # Active Directory (when switched on): lockouts, admin groups, a cleared log, guessing, a domain controller gone quiet
+    # Active Directory (when switched on): lockouts, admin groups, a cleared log or changed audit policy, remote desktop
+    # from elsewhere, guessing, a domain controller gone quiet
     watched_groups = {g.lower() for g in W["ad_groups"]}
     watched_accounts = {a.lower() for a in W["ad_accounts"]}
     r = es("/logs-windows-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 300, "sort": [{"@timestamp": "desc"}],
-        "_source": ["@timestamp", "event.action", "user.name", "host.name", "group.name", "windows.member", "windows.from", "windows.admin_group", "windows.target"],
+        "_source": ["@timestamp", "event.action", "user.name", "host.name", "group.name", "windows.member", "windows.from", "windows.admin_group", "windows.target",
+                    "windows.logon_type", "source.ip"],
         "query": {"bool": {"filter": [{"range": {"@timestamp": {"gte": "now-24h"}}}, {"bool": {"should": [
             {"bool": {"filter": [{"term": {"event.action": "locked-out"}}, {"range": {"@timestamp": {"gte": "now-1h"}}}]}},
-            {"terms": {"event.action": ["group-member-added", "account-created", "account-enabled", "log-cleared"]}},
+            {"terms": {"event.action": ["group-member-added", "account-created", "account-enabled", "log-cleared", "audit-policy-changed"]}},
+            {"bool": {"filter": [{"term": {"event.action": "logon"}}, {"term": {"windows.logon_type": 10}}],
+                      "must_not": [{"term": {"source.ip": n}} for n in W["rdp_from"]]}} if W["rdp_from"] else {"match_none": {}},
             {"bool": {"filter": [{"term": {"event.action": "password-reset"}}]}} if watched_accounts else {"match_none": {}}],
             "minimum_should_match": 1}}]}}})
+
+    def switched_off(who):
+        """A locked-out account that is switched off (or deleted), as far as the kept events tell: the node can not ask the
+        directory, so it goes by the account's newest enable/disable/delete, and by failed logons saying "account disabled"."""
+        q = es("/logs-windows-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 1, "sort": [{"@timestamp": "desc"}],
+            "_source": ["event.action"], "query": {"bool": {"filter": [
+                {"terms": {"event.action": ["account-enabled", "account-disabled", "account-deleted"]}},
+                {"term": {"windows.target": {"value": who, "case_insensitive": True}}}]}}})
+        last = [((x["_source"].get("event") or {}).get("action")) for x in q.get("hits", {}).get("hits", [])]
+        if last and last[0] in ("account-disabled", "account-deleted"):
+            return True
+        return count("logs-windows-*", "now-1h", [{"term": {"user.name": who.lower()}}, {"term": {"windows.reason": "account disabled"}}]) > 0
     for h in r.get("hits", {}).get("hits", []):
         x = h["_source"]
         act, who, dc = (x.get("event") or {}).get("action"), (x.get("user") or {}).get("name") or "?", (x.get("host") or {}).get("name") or "?"
@@ -436,6 +453,17 @@ def check():
                               "%s reset the password of %s, one of the watched accounts (domain controller %s, %s). Check it was meant: "
                               "a reset service or admin account is a way in." % (who, target[:120], dc, at_utc(x.get("@timestamp"))), "sentora-ad"))
             continue
+        if act == "logon":
+            ip = (x.get("source") or {}).get("ip")
+            if ip and in_nets(ip, W["rdp_from"]):
+                continue
+            found.append(("ad-rdp:" + slug("%s-%s-%s" % (who, ip or "unknown", dc)), "outage", "Remote desktop to %s from %s" % (dc, ip or "an unknown address"),
+                          "%s logged on to the domain controller %s by remote desktop from %s (%s, %s). Remote desktop to the domain controllers "
+                          "should only come from %s: check it was them." % (who, dc, ip or "an unknown address", w.get("from") or "?",
+                                                                               at_utc(x.get("@timestamp")), " ".join(W["rdp_from"])), "sentora-ad"))
+            continue
+        if act == "locked-out" and switched_off(who):
+            continue  # (an account that is switched off: nobody is kept from working; the guessing still counts in ad-guess)
         if act == "locked-out":
             found.append(("ad-lockout:" + slug(who), "warning", "%s is locked out" % who,
                           "Active Directory locked the account %s out (too many wrong passwords, from %s; domain controller %s). If that was not them, someone "
@@ -448,6 +476,10 @@ def check():
         elif act == "log-cleared":
             found.append(("ad-cleared:" + slug(dc), "outage", "The security log of %s was cleared" % dc,
                           "%s cleared the security log of the domain controller %s. That hides what happened before: check who and why." % (who, dc), "sentora-ad"))
+        elif act == "audit-policy-changed":
+            found.append(("ad-audit:" + slug(dc), "outage", "The audit policy of %s was changed" % dc,
+                          "%s changed what the domain controller %s records (its audit policy, %s). Switching auditing off hides what happens next: "
+                          "check who and why (auditpol /get /category:* on it)." % (who, dc, at_utc(x.get("@timestamp"))), "sentora-ad"))
     r = es("/logs-windows-*/_search?ignore_unavailable=true&allow_no_indices=true", {"size": 0, "query": {"bool": {"filter": [
         {"range": {"@timestamp": {"gte": "now-15m"}}}, {"term": {"event.outcome": "failure"}}, {"exists": {"field": "user.name"}}],
         "must_not": [{"term": {"event.action": "locked-out"}}, {"term": {"windows.system_account": True}}, {"wildcard": {"user.name": "*$"}}]

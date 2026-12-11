@@ -437,8 +437,8 @@ fbsend() { # name cert key: Filebeat on the runner (the node sees the gateway's 
 }
 for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6518 "' && break; sleep 3; done
 fbsend dc "$W/dc.crt" "$W/dc.key"
-n=$(waitcnt 'logs-windows-*' '{"query":{"match_all":{}}}' 14)
-[ "$n" = 14 ] && ok "the domain controller's 14 events arrived" || bad "windows events: $n of 14 ($(docker logs elk-fb-dc 2>&1 | grep -i -m3 -e error -e fail))"
+n=$(waitcnt 'logs-windows-*' '{"query":{"match_all":{}}}' 24)
+[ "$n" = 24 ] && ok "the domain controller's 24 events arrived" || bad "windows events: $n of 24 ($(docker logs elk-fb-dc 2>&1 | grep -i -m3 -e error -e fail))"
 docker rm -f elk-fb-dc > /dev/null 2>&1
 [ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"locked-out"}},{"term":{"user.name":"mlee"}},{"term":{"windows.from":"PC-31"}}]}}}')" = 1 ] && ok "a lockout with its account and computer" || bad "the lockout was not read"
 [ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"group.name":"Domain Admins"}},{"term":{"windows.member":"Eve Example"}},{"term":{"windows.admin_group":true}},{"term":{"user.name":"admin.rb"}}]}}}')" = 1 ] && ok "a change to Domain Admins: who, whom, an admin group" || bad "the admin group change was not read"
@@ -448,12 +448,27 @@ docker rm -f elk-fb-dc > /dev/null 2>&1
   && [ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"user.name":"akhan"}},{"term":{"windows.system_account":false}}]}}}')" = 2 ] \
   && ok "Windows' own DWM-1 is marked as a system account, a person (akhan: a keyboard logon and a Kerberos ticket) is not" || bad "system accounts: $(es "'https://127.0.0.1:9200/logs-windows-*/_search?q=user.name:dwm-1&filter_path=hits.hits._source.windows'")"
 [ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"gpo-changed"}}]}}}')" = 1 ] && [ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"log-cleared"}},{"term":{"user.name":"admin.rb"}}]}}}')" = 1 ] && ok "a Group Policy change and a cleared log" || bad "GPO change or cleared log not read"
+# (processes with their command line, services, a scheduled task, PowerShell, admin rights at logon)
+[ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"process-started"}},{"term":{"process.name":"ntdsutil.exe"}},{"wildcard":{"process.command_line":"*ifm*"}},{"term":{"process.parent.name":"cmd.exe"}},{"term":{"process.pid":6700}}]}}}')" = 1 ] \
+    && ok "a process with its command line and parent" || bad "4688: $(es "'https://127.0.0.1:9200/logs-windows-*/_search?q=event.code:4688&filter_path=hits.hits._source.process'")"
+[ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"service-installed"}},{"term":{"service.name":"PSEXESVC"}},{"term":{"user.name":"admin.rb"}},{"term":{"windows.service_account":"LocalSystem"}}]}}}')" = 2 ] \
+    && ok "a service installed, from the Security and the System log, with who and its account" || bad "4697/7045: $(es "'https://127.0.0.1:9200/logs-windows-*/_search?q=event.action:service-installed&filter_path=hits.hits._source'")"
+[ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"task-created"}},{"wildcard":{"windows.task_command":"*cmd.exe /c*x.bat*"}}]}}}')" = 1 ] \
+    && ok "a scheduled task with the command it runs" || bad "4698: $(es "'https://127.0.0.1:9200/logs-windows-*/_search?q=event.code:4698&filter_path=hits.hits._source.windows'")"
+[ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"powershell-script"}},{"term":{"powershell.suspicious":true}},{"wildcard":{"powershell.file.script_block_text":"*DownloadString*"}},{"term":{"user.name":"admin.rb"}}]}}}')" = 1 ] \
+    && ok "a suspicious PowerShell script block, searchable" || bad "4104: $(es "'https://127.0.0.1:9200/logs-windows-*/_search?q=event.code:4104&filter_path=hits.hits._source'")"
+[ "$(cnt 'logs-windows-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"admin-logon"}},{"term":{"user.name":"admin.rb"}},{"term":{"windows.system_account":false}}]}}}')" = 1 ] \
+    && ok "admin rights at logon (4672)" || bad "4672 not read"
+in_box 'sentora-elk-node alerts set rdp_from 10.0.1.0/24' | grep -q "rdp_from = 10.0.1.0/24" && ok "sentora-elk-node alerts set rdp_from: where remote desktop may come from" || bad "alerts set rdp_from"
 in_box 'sentora-elk-node alerts' > "$OUT/ad-alerts.txt" 2>&1
 grep -q "mlee is locked out" "$OUT/ad-alerts.txt" && grep -q "Eve Example was added to Domain Admins" "$OUT/ad-alerts.txt" && grep -q "security log of dc01 was cleared" "$OUT/ad-alerts.txt" \
     && ok "a lockout, a new Domain Admin and a cleared log are alerts" || bad "AD alerts: $(grep -i -e ad- -e locked "$OUT/ad-alerts.txt" | head -5)"
+grep -q "audit policy of dc01 was changed" "$OUT/ad-alerts.txt" && grep -q "Remote desktop to dc01 from 172.16.9.44" "$OUT/ad-alerts.txt" && ! grep -q "from 10.0.1.25" "$OUT/ad-alerts.txt" \
+    && ! grep -q "olduser is locked out" "$OUT/ad-alerts.txt" \
+    && ok "an audit policy change and remote desktop from elsewhere alert; a switched-off account's lockout does not" || bad "new AD alerts: $(grep -i -e audit -e remote -e olduser "$OUT/ad-alerts.txt" | head -5)"
 fbsend wrongip "$W/dcx.crt" "$W/dcx.key"; fbsend other "$W/other.crt" "$W/other.key"
 sleep 30; docker rm -f elk-fb-wrongip elk-fb-other > /dev/null 2>&1; es -X POST 'https://127.0.0.1:9200/logs-windows-*/_refresh' > /dev/null 2>&1
-[ "$(cnt 'logs-windows-*' '{"query":{"match_all":{}}}')" = 14 ] && ok "6518 takes nothing with another address's or another authority's certificate" || bad "6518 took events it should not have"
+[ "$(cnt 'logs-windows-*' '{"query":{"match_all":{}}}')" = 24 ] && ok "6518 takes nothing with another address's or another authority's certificate" || bad "6518 took events it should not have"
 # VMware vCenter: Metricbeat on the node reads it (VMware's own simulator, vcsim, stands in: 4 hosts, 12 VMs, 2 datastores)
 docker rm -f elk-vcsim > /dev/null 2>&1
 docker run -d --name elk-vcsim vmware/vcsim:latest -l 0.0.0.0:443 -cluster 1 -host 3 -vm 6 -ds 2 > /dev/null

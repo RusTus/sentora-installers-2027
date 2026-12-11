@@ -70,6 +70,29 @@
             },
             "system_account": {
               "type": "boolean"
+            },
+            "service_path": {
+              "type": "keyword"
+            },
+            "service_account": {
+              "type": "keyword"
+            },
+            "service_start": {
+              "type": "keyword"
+            },
+            "task": {
+              "type": "keyword"
+            },
+            "task_user": {
+              "type": "keyword"
+            },
+            "task_command": {
+              "type": "wildcard",
+              "fields": {
+                "text": {
+                  "type": "match_only_text"
+                }
+              }
             }
           }
         },
@@ -77,6 +100,56 @@
           "properties": {
             "ip": {
               "type": "ip"
+            }
+          }
+        },
+        "process": {
+          "properties": {
+            "command_line": {
+              "type": "wildcard",
+              "fields": {
+                "text": {
+                  "type": "match_only_text"
+                }
+              }
+            },
+            "pid": {
+              "type": "long"
+            },
+            "parent": {
+              "properties": {
+                "pid": {
+                  "type": "long"
+                }
+              }
+            }
+          }
+        },
+        "powershell": {
+          "properties": {
+            "file": {
+              "properties": {
+                "script_block_text": {
+                  "type": "wildcard",
+                  "fields": {
+                    "text": {
+                      "type": "match_only_text"
+                    }
+                  }
+                },
+                "script_block_id": {
+                  "type": "keyword"
+                }
+              }
+            },
+            "sequence": {
+              "type": "integer"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "suspicious": {
+              "type": "boolean"
             }
           }
         }
