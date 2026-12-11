@@ -665,6 +665,33 @@ VPW2=$(sed -n 's/.*login: kiosk1   password: \([A-Za-z0-9]*\).*/\1/p' "$OUT/view
 in_box 'sentora-elk-node viewer remove kiosk1' > "$OUT/viewer-rm.txt" 2>&1
 [ "$(VK /api/spaces/space "$VPW2")" = 401 ] && ok "viewer remove: the login works no more" || bad "viewer remove: $(cat "$OUT/viewer-rm.txt")"
 
+say "Read-only access (an API key that only searches the logs, the elkread SSH account)"
+in_box 'sentora-elk-node apikey create readonly 1' > "$OUT/apikey.txt" 2>&1
+AK=$(sed -n '2s/^ *//p' "$OUT/apikey.txt"); AKID=$(sed -n 's/.*revoke ID): *\([A-Za-z0-9_-]*\).*/\1/p' "$OUT/apikey.txt")
+AKC() { in_box "curl -s -o /dev/null -w %{http_code} --cacert /usr/local/share/sentora-elk/http_ca.crt -H 'Authorization: ApiKey $AK' -H 'Content-Type: application/json' $*"; }
+[ -n "$AK" ] && [ -n "$AKID" ] && [ "$(AKC "'https://127.0.0.1:9200/logs-*/_search?size=1'")" = 200 ] && ok "apikey create readonly: the key searches the logs" || bad "apikey create: $(cat "$OUT/apikey.txt")"
+[ "$(AKC "-X POST https://127.0.0.1:9200/logs-sentora-default/_doc -d '{\"a\":1}'")" = 403 ] && [ "$(AKC "-X PUT https://127.0.0.1:9200/_cluster/settings -d '{\"persistent\":{}}'")" = 403 ] \
+    && [ "$(AKC https://127.0.0.1:9200/_security/user)" = 403 ] && [ "$(AKC "'https://127.0.0.1:9200/sentora-shop/_search'")" = 403 ] \
+    && ok "the key can not write, change settings, see users or read beyond logs-*" || bad "the read-only key can do more than search the logs"
+in_box 'sentora-elk-node apikey list' | grep -q "^$AKID .* works" && ok "apikey list shows it" || bad "apikey list: $(in_box 'sentora-elk-node apikey list')"
+in_box "sentora-elk-node apikey revoke $AKID" | grep -q "works no more" && [ "$(AKC "'https://127.0.0.1:9200/logs-*/_search?size=1'")" = 401 ] \
+    && ok "apikey revoke: the key works no more" || bad "apikey revoke"
+rm -f "$W/er" "$W/er.pub"; ssh-keygen -q -t ed25519 -N '' -C tester@runner -f "$W/er"
+in_box "sentora-elk-node elkread add-key '$(cat "$W/er.pub")'" > "$OUT/elkread.txt" 2>&1 && grep -q "elkread can log in" "$OUT/elkread.txt" && ok "elkread add-key: the account is made" || bad "elkread add-key: $(cat "$OUT/elkread.txt")"
+in_box 'getent shadow elkread | cut -d: -f2' | grep -q '^!' && in_box 'head -1 ~elkread/.ssh/authorized_keys' | grep -q '^restrict,pty ssh-ed25519 ' \
+    && ok "elkread: no password login, its key restricted (no forwarding)" || bad "elkread: password or key options"
+in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node status' | grep -q '^elasticsearch' && in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node sources' | grep -q '^windows' \
+    && ok "elkread: sudo sentora-elk-node status and sources work" || bad "elkread can not run status/sources"
+! in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node password' > /dev/null 2>&1 && ! in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node sflow off' > /dev/null 2>&1 \
+    && ! in_box 'runuser -u elkread -- sudo -n /bin/bash -c id' > /dev/null 2>&1 && ! in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node status x' > /dev/null 2>&1 \
+    && ok "elkread: nothing else with sudo (password, sflow off, a shell, other arguments)" || bad "elkread can run more than the four commands"
+in_box 'runuser -u elkread -- ls /var/log/elasticsearch' > /dev/null 2>&1 && in_box 'id -nG elkread' | grep -qw systemd-journal \
+    && ! in_box 'runuser -u elkread -- cat /var/log/sentora2027-elk-node.log' > /dev/null 2>&1 && ! in_box 'runuser -u elkread -- touch /var/log/elkread-test' > /dev/null 2>&1 \
+    && ok "elkread: reads /var/log and the journal, not the install log, writes nothing there" || bad "elkread's reading: $(in_box 'id elkread; getfacl -p /var/log/elasticsearch 2>&1 | head -8')"
+! in_box 'grep -q "write it down" /var/log/sentora2027-elk-node.log' && ok "Kibana's first password is not in the install log" || bad "the install log holds Kibana's password"
+in_box 'sentora-elk-node elkread off' > /dev/null 2>&1; ! in_box 'id elkread' > /dev/null 2>&1 && ! in_box 'test -e /etc/sudoers.d/sentora-elkread' \
+    && ok "elkread off: account and sudo rule gone" || bad "elkread off left something"
+
 say "Settings and update"
 in_box 'sentora-elk-node retention 7' > /dev/null && es https://127.0.0.1:9200/_ilm/policy/sentora-logs | grep -q '"min_age":"7d"' && ok "retention 7: logs kept 7 days" || bad "retention did not change"
 in_box 'sentora-elk-node status' > "$OUT/status.txt" 2>&1; grep -q "Logs kept: *7 days" "$OUT/status.txt" && ok "status shows it" || bad "status: $(cat "$OUT/status.txt")"

@@ -227,13 +227,13 @@ case "$FAMILY" in
     deb)
         PKG_INSTALL="apt-get -y -o Dpkg::Options::=--force-confold install"
         PKG_REFRESH="apt-get update"
-        PACKAGES="ca-certificates curl gnupg openssl ufw chrony python3"
+        PACKAGES="ca-certificates curl gnupg openssl ufw chrony python3 sudo acl"
         FIREWALL=ufw
         CHRONY_SERVICE=chrony ;;
     rpm)
         PKG_INSTALL="dnf -y install"
         PKG_REFRESH="dnf -y makecache"
-        PACKAGES="ca-certificates gnupg2 openssl firewalld chrony python3 policycoreutils-python-utils"
+        PACKAGES="ca-certificates gnupg2 openssl firewalld chrony python3 policycoreutils-python-utils sudo acl"
         FIREWALL=firewalld
         CHRONY_SERVICE=chronyd ;;
 esac
@@ -298,6 +298,8 @@ if [ "$UPDATE" != 1 ]; then
 fi
 [ "$UPDATE" = 1 ] || : > "$LOG"
 touch "$LOG"; chmod 600 "$LOG"
+# (installs before 2026-12-11 wrote Kibana's first password into this log too: taken out)
+sed -i '/ password:  .*write it down: it is not kept here/d' "$LOG"
 UI_LOGPOS=$(stat -c %s "$LOG" 2> /dev/null || echo 0)
 [ "$UPDATE" = 1 ] && UI_WHAT=Update
 ui_banner "$(hostname)  -  ${PRETTY_NAME}  -  ${MEM_MB} MB memory"
@@ -788,6 +790,9 @@ cat > /usr/local/sbin/sentora-elk-node <<'TOOL_EOF'
 #                                      (dashboards and what they show only; never alerts or connectors)
 #   sentora-elk-node viewer add NAME | password NAME | remove NAME | list   view-only Kibana logins (a kiosk, a
 #                                      colleague): every dashboard and log, nothing changed, made or deleted
+#   sentora-elk-node apikey create readonly [DAYS] | list | revoke ID   a key that searches the logs, nothing else
+#   sentora-elk-node elkread add-key 'PUBLIC-KEY' | remove-key NAME | off | list   a read-only SSH account
+#                                      (/var/log, the journal, and sudo sentora-elk-node status|sources|switches|sflow)
 #   sentora-elk-node update            the newest Sentora rules and dashboards, Elastic's updates
 set -u
 [ "$(id -u)" -eq 0 ] || { echo "Run this as root."; exit 1; }
@@ -945,6 +950,86 @@ print("\n".join(v) if v else "No viewer logins. Add one: sentora-elk-node viewer
             "") runuser -u sentora-elk-alerts -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-alerts/sentora-elk-alerts.py check ;;
             *) echo "sentora-elk-node alerts [settings | set NAME VALUE...]"; exit 2 ;;
         esac ;;
+    apikey)
+        # read-only keys for investigations: search the logs (every logs-* data stream) and nothing else: no writes,
+        # no settings, no users, no Kibana. Elasticsearch answers on this server only (127.0.0.1:9200): use the key
+        # here, e.g. from the elkread account.
+        case "${2:-} ${3:-}" in
+            "create readonly")
+                d=${4:-90}
+                [[ "$d" =~ ^[0-9]{1,4}$ ]] && [ "$d" -ge 1 ] && [ "$d" -le 3650 ] || { echo "sentora-elk-node apikey create readonly [DAYS]   (it stops working after DAYS days, 1-3650; 90 if not given)"; exit 2; }
+                n="sentora-readonly-$(date -u +%Y%m%d-%H%M%S)"
+                install -d -m 755 /usr/local/share/sentora-elk; install -m 644 $C/http_ca.crt /usr/local/share/sentora-elk/http_ca.crt
+                es -X POST https://127.0.0.1:9200/_security/api_key -d "{\"name\":\"$n\",\"expiration\":\"${d}d\",\"metadata\":{\"sentora\":\"readonly\"},\"role_descriptors\":{\"sentora_readonly\":{\"cluster\":[],\"indices\":[{\"names\":[\"logs-*\"],\"privileges\":[\"read\",\"view_index_metadata\"]}]}}}" \
+                    | python3 -I -c 'import json,sys
+d = json.load(sys.stdin)
+if not d.get("encoded"):
+    sys.exit("Elasticsearch did not make the key: %s" % str(d.get("error", d))[:300])
+print("Key (shown only now; it searches the logs, nothing else, for %s days):\n  %s\nIts id (to take it back: sentora-elk-node apikey revoke ID): %s" % (sys.argv[1], d["encoded"], d["id"]))
+print("Use it on this server, e.g.:\n  curl -s --cacert /usr/local/share/sentora-elk/http_ca.crt -H \"Authorization: ApiKey KEY\" \"https://127.0.0.1:9200/logs-*/_search?q=user.name:jsmith&size=5\"")' "$d" ;;
+            "list "*)
+                es "https://127.0.0.1:9200/_security/api_key?name=sentora-readonly-*" | python3 -I -c 'import json,sys,time
+k = [x for x in json.load(sys.stdin).get("api_keys", []) if (x.get("metadata") or {}).get("sentora") == "readonly"]
+if not k:
+    print("No read-only keys. Make one: sentora-elk-node apikey create readonly")
+for x in sorted(k, key=lambda x: x.get("creation", 0)):
+    st = "taken back" if x.get("invalidated") else ("expired" if x.get("expiration") and x["expiration"] < time.time() * 1000 else "works")
+    ex = time.strftime("%Y-%m-%d", time.gmtime(x["expiration"] / 1000)) if x.get("expiration") else "never"
+    print("%s  made %s  until %s  %s" % (x["id"], time.strftime("%Y-%m-%d %H:%M", time.gmtime(x.get("creation", 0) / 1000)), ex, st))' ;;
+            "revoke "*)
+                i=${3:-}
+                [[ "$i" =~ ^[A-Za-z0-9_-]{8,64}$ ]] || { echo "sentora-elk-node apikey revoke ID   (the ids: sentora-elk-node apikey list)"; exit 2; }
+                es "https://127.0.0.1:9200/_security/api_key?id=$i" | grep -q '"sentora":"readonly"' || { echo "$i is not a read-only key of this node (sentora-elk-node apikey list)."; exit 1; }
+                es -X DELETE https://127.0.0.1:9200/_security/api_key -d "{\"ids\":[\"$i\"]}" | grep -q "\"$i\"" && echo "Key $i taken back: it works no more." || { echo "Elasticsearch did not take it back."; exit 1; } ;;
+            *) echo "sentora-elk-node apikey create readonly [DAYS] | list | revoke ID"; exit 2 ;;
+        esac ;;
+    elkread)
+        # a read-only SSH account for investigations: key login only, no password, no root; reads /var/log (not this
+        # node's own install log), the journal, and may run exactly: sentora-elk-node status, sources, switches, sflow
+        u=elkread; k=${3:-}
+        S=/etc/sudoers.d/sentora-elkread
+        case "${2:-}" in
+            add-key)
+                [[ "$k" =~ ^(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp(256|384|521)|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa)\ [A-Za-z0-9+/]{60,1000}={0,3}(\ [A-Za-z0-9@._-]{1,64})?$ ]] \
+                    || { echo "sentora-elk-node elkread add-key 'ssh-ed25519 AAAA... name'   (the public key, in quotes; the comment: letters, digits, @ . _ -)"; exit 2; }
+                printf '%s\n' "$k" > /tmp/sentora-elkread.pub; ssh-keygen -lf /tmp/sentora-elkread.pub > /dev/null 2>&1 || { rm -f /tmp/sentora-elkread.pub; echo "That is not a valid public key."; exit 2; }
+                rm -f /tmp/sentora-elkread.pub
+                command -v sudo > /dev/null && command -v setfacl > /dev/null || { echo "This needs sudo and setfacl (packages sudo and acl)."; exit 1; }
+                id $u > /dev/null 2>&1 || useradd -m -s /bin/bash -c "Read-only (Sentora Elk node)" $u || { echo "Could not make the account $u."; exit 1; }
+                usermod -L $u 2> /dev/null; passwd -l $u > /dev/null 2>&1
+                for g in adm systemd-journal; do getent group $g > /dev/null && usermod -aG $g $u; done
+                h=$(getent passwd $u | cut -d: -f6)
+                install -d -m 700 -o $u -g $u "$h/.ssh"; touch "$h/.ssh/authorized_keys"; chown $u:$u "$h/.ssh/authorized_keys"; chmod 600 "$h/.ssh/authorized_keys"
+                kb=$(printf '%s' "$k" | awk '{print $2}')
+                grep -qF " $kb" "$h/.ssh/authorized_keys" || printf 'restrict,pty %s\n' "$k" >> "$h/.ssh/authorized_keys"
+                printf '%s\n' "# Sentora Elk node: the read-only account may run these four, exactly (sentora-elk-node elkread)" \
+                    "Defaults:$u !requiretty" \
+                    "$u ALL=(root) NOPASSWD: /usr/local/sbin/sentora-elk-node status, /usr/local/sbin/sentora-elk-node sources, /usr/local/sbin/sentora-elk-node switches, /usr/local/sbin/sentora-elk-node sflow" > $S.new
+                chmod 440 $S.new; visudo -cf $S.new > /dev/null && mv $S.new $S || { rm -f $S.new; echo "sudo refused the rule."; exit 1; }
+                # /var/log: read (and new files in its folders too), except this node's install log (it is root's)
+                setfacl -R -m u:$u:rX /var/log 2> /dev/null; find /var/log -type d -exec setfacl -d -m u:$u:rX {} + 2> /dev/null
+                setfacl -x u:$u /var/log/sentora2027-elk-node.log 2> /dev/null
+                install -d -m 755 /usr/local/share/sentora-elk; install -m 644 $C/http_ca.crt /usr/local/share/sentora-elk/http_ca.crt
+                echo "$u can log in with that key (ssh $u@$(hostname -I | awk '{print $1}')): it reads /var/log and the journal"
+                echo "(journalctl), and runs: sudo sentora-elk-node status | sources | switches | sflow. No password, no root, no writing."
+                echo "Searching the logs from there: a read-only key (sentora-elk-node apikey create readonly)." ;;
+            remove-key)
+                h=$(getent passwd $u | cut -d: -f6); [ -n "$h" ] && [ -f "$h/.ssh/authorized_keys" ] || { echo "$u has no keys."; exit 1; }
+                [[ "$k" =~ ^[A-Za-z0-9+/=@._-]{4,1000}$ ]] || { echo "sentora-elk-node elkread remove-key NAME-OR-KEY   (sentora-elk-node elkread lists them)"; exit 2; }
+                n=$(grep -cF -- "$k" "$h/.ssh/authorized_keys"); grep -vF -- "$k" "$h/.ssh/authorized_keys" > "$h/.ssh/authorized_keys.new"
+                mv "$h/.ssh/authorized_keys.new" "$h/.ssh/authorized_keys"; chown $u:$u "$h/.ssh/authorized_keys"; chmod 600 "$h/.ssh/authorized_keys"
+                echo "$n key(s) taken away." ;;
+            off)
+                pkill -u $u 2> /dev/null; sleep 1
+                id $u > /dev/null 2>&1 && userdel -r $u 2> /dev/null; rm -f $S
+                setfacl -R -x u:$u /var/log 2> /dev/null; find /var/log -type d -exec setfacl -d -x u:$u {} + 2> /dev/null
+                echo "The read-only account is gone (its keys, its sudo rule, its read on /var/log)." ;;
+            ""|list)
+                h=$(getent passwd $u | cut -d: -f6)
+                if [ -z "$h" ]; then echo "No read-only account. Make it: sentora-elk-node elkread add-key 'ssh-ed25519 AAAA... name'"; exit 0; fi
+                echo "$u: keys"; sed 's/^restrict,pty //' "$h/.ssh/authorized_keys" 2> /dev/null | while read -r l; do [ -n "$l" ] && printf '%s\n' "$l" | ssh-keygen -lf - 2> /dev/null | sed 's/^/  /'; done ;;
+            *) echo "sentora-elk-node elkread add-key 'PUBLIC-KEY' | remove-key NAME | off | list"; exit 2 ;;
+        esac ;;
     update)
         # the newest installer first (its steps change too: new parts of the node), then its update
         t=$(mktemp)
@@ -956,7 +1041,7 @@ print("\n".join(v) if v else "No viewer logins. Add one: sentora-elk-node viewer
         fi
         rm -f "$t"
         exec bash /usr/local/lib/sentora-elk/installer --update ;;
-    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 TOOL_EOF
 chmod 700 /usr/local/sbin/sentora-elk-node
@@ -1023,6 +1108,7 @@ else
     say ""
     say "Kibana: https://${ADDR}/   (the browser warns once: the certificate is this node's own)"
     say "    login:     ${C_BOLD}$ADMIN_USER${C_RESET}"
-    [ -n "$NEWADMINPW" ] && say "    password:  ${C_BOLD}$NEWADMINPW${C_RESET}   (write it down: it is not kept here; sentora-elk-node password makes a new one)"
+    # (on the screen only, never in the log)
+    [ -n "$NEWADMINPW" ] && echo "    password:  ${C_BOLD}$NEWADMINPW${C_RESET}   (write it down: it is not kept here; sentora-elk-node password makes a new one)" >&3
 fi
 say "Status: sentora-elk-node status    Log: $LOG"
