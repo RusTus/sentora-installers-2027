@@ -36,7 +36,7 @@ cleanup() {
     docker exec "$NAME" sh -c 'cat /var/log/logstash/logstash-plain.log' > "$OUT/logstash-plain.log" 2>&1
     docker logs "$PNAME" > "$OUT/panel-first-start.log" 2>&1
     docker exec "$PNAME" sh -c 'cat /etc/rsyslog.d/60-sentora-logforward.conf; journalctl -u rsyslog --no-pager | tail -40' > "$OUT/panel-rsyslog.txt" 2>&1
-    [ -n "${TEST_KEEP:-}" ] || { docker rm -f "$NAME" "$PNAME" elk-vcsim elk-fb-dc elk-fb-wrongip elk-fb-other > /dev/null 2>&1; rm -rf "$W"; }
+    [ -n "${TEST_KEEP:-}" ] || { docker rm -f "$NAME" "$PNAME" elk-vcsim elk-snmpsim elk-fb-dc elk-fb-wrongip elk-fb-other > /dev/null 2>&1; rm -rf "$W"; }
 }
 trap cleanup EXIT
 
@@ -420,6 +420,57 @@ in_box 'sentora-elk-node sflow cap 5' | grep -q "at most 5 GB" && [ "$(cnt 'logs
     && ok "sentora-elk-node sflow cap 5: set, nothing deleted below it" || bad "sflow cap"
 in_box 'sentora-elk-node sflow off' > /dev/null 2>&1; sleep 3
 ! in_box 'systemctl is-active sentora-elk-sflow' | grep -qx active && ! fw_has 6343 "$GW" udp && ok "sentora-elk-node sflow off: the collector stopped, the port closed" || bad "sflow off left it running or open"
+
+# Switch MAC tables (sentora-elk-node mac-tables): a simulated switch (snmpsim, SNMPv3 SHA/AES, context "public") answers
+# on UDP 1161; the reader learns its table on the first read, then a device appears and another moves; both are written,
+# the new one alerts, and sentora-elk-node mac finds a device by MAC and by address
+say "Switch MAC tables over SNMPv3"
+mkdir -p "$W/snmp"; cp "$REPO/tests/elk/switch.snmprec" "$W/snmp/public.snmprec"; chmod 755 "$W/snmp"; chmod 644 "$W/snmp/public.snmprec"
+docker rm -f elk-snmpsim > /dev/null 2>&1
+docker run -d --name elk-snmpsim -v "$W/snmp:/data:ro" docker.io/library/python:3.13-slim sh -c 'pip install -q --no-cache-dir --root-user-action=ignore snmpsim==1.3.0 pysnmp==7.1.36 cryptography==51.0.1 && exec snmpsim-command-responder --process-user nobody --process-group nogroup --v3-engine-id auto --v3-user sentora-mac --v3-auth-key authpass123 --v3-auth-proto SHA --v3-priv-key privpass123 --v3-priv-proto AES --data-dir /data --cache-dir /tmp/snmpsim --agent-udpv4-endpoint=0.0.0.0:1161' > /dev/null
+for _ in $(seq 1 60); do docker logs elk-snmpsim 2>&1 | grep -q "Listening at UDP/IPv4" && break; sleep 3; done
+SW=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' elk-snmpsim)
+in_box "printf 'x\nx\n' | sentora-elk-node mac-tables on sentora-mac auth=MD5 $SW" > "$OUT/mac-md5.txt" 2>&1
+grep -q "MD5 and DES are not safe" "$OUT/mac-md5.txt" && ! in_box 'test -s /etc/sentora-elk/sources/mactable' && ok "mac-tables refuses MD5 authentication" || bad "mac-tables MD5: $(cat "$OUT/mac-md5.txt")"
+in_box "printf 'short\nshort\n' | sentora-elk-node mac-tables on sentora-mac $SW" 2>&1 | grep -q "8 to 128 characters" && ok "mac-tables refuses a passphrase SNMPv3 can not use" || bad "mac-tables took a short passphrase"
+in_box "printf 'authpass123\nprivpass123\n' | sentora-elk-node mac-tables on sentora-mac auth=SHA priv=AES context=public port=1161 $SW" > "$OUT/mac-on.txt" 2>&1
+grep -q "^mac $SW .*MAC addresses (sw-edge-1)" "$OUT/mac-on.txt" && grep -q "snmpv3 user sentora-mac auth sha PASSPHRASE priv aes PASSPHRASE" "$OUT/mac-on.txt" \
+    && ok "sentora-elk-node mac-tables on: the switch read over SNMPv3, with its lines for the switch" || bad "mac-tables on: $(cat "$OUT/mac-on.txt"; docker logs elk-snmpsim 2>&1 | tail -5)"
+in_box 'stat -c "%a %U:%G" /etc/sentora-elk-reader/snmp.json; ls /var/lib/sentora-elk-reader/snmp/' > "$OUT/mac-files.txt" 2>&1
+grep -qx "640 root:sentora-elk-reader" "$OUT/mac-files.txt" && ! grep -q "snmp.conf" "$OUT/mac-files.txt" && ! in_box 'ps -eo args' | grep -q "authpass123" \
+    && ok "the passphrases: in a file of root and the reader alone, net-snmp's copy deleted after each read, never on a command line" || bad "snmp files: $(cat "$OUT/mac-files.txt")"
+n=$(waitcnt 'logs-mactable-*' '{"query":{"match_all":{}}}' 19)
+[ "${n:-0}" = 19 ] && [ "$(cnt 'logs-mactable-*' '{"query":{"term":{"mac.new":true}}}')" = 0 ] && ok "the first read learns 19 devices, none of them counted as new" || bad "first read: $n records"
+[ "$(cnt 'logs-mactable-*' '{"query":{"bool":{"filter":[{"term":{"source.mac":"02-11-22-33-44-01"}},{"term":{"source.ip":"172.16.5.40"}},{"term":{"observer.name":"sw-edge-1"}},{"term":{"observer.ingress.interface.name":"1"}},{"term":{"observer.ingress.interface.alias":"office 1"}},{"term":{"observer.ingress.vlan.id":"10"}},{"term":{"mac.uplink":false}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-mactable-*' '{"query":{"bool":{"filter":[{"term":{"observer.ingress.interface.name":"24"}},{"term":{"mac.uplink":true}}]}}}')" = 15 ] \
+    && [ "$(cnt 'logs-mactable-*' '{"query":{"bool":{"filter":[{"term":{"source.mac":"02-11-22-33-44-03"}},{"term":{"observer.ingress.vlan.id":"20"}}]}}}')" = 1 ] \
+    && ok "each device: switch, port and its name, VLAN, its address from ARP; the link to the core marked as one" || bad "mactable fields: $(es "'https://127.0.0.1:9200/logs-mactable-*/_search?size=2'" | head -c 900)"
+# (a device plugged in on port 5, and 02-11-22-33-44-02 moved from port 2 to port 4)
+sed -i 's/^\(1.3.6.1.2.1.17.7.1.2.2.1.2.10.2.17.34.51.68.2\)|2|2$/\1|2|4/' "$W/snmp/public.snmprec"
+printf '%s\n' '1.3.6.1.2.1.17.7.1.2.2.1.2.10.2.170.187.204.221.238|2|5' >> "$W/snmp/public.snmprec"
+sort -t'|' -k1,1V "$W/snmp/public.snmprec" -o "$W/snmp/public.snmprec"
+in_box 'sentora-elk-node mac-tables' > "$OUT/mac-status.txt" 2>&1
+grep -q "^mac $SW .*20 MAC addresses" "$OUT/mac-status.txt" && grep -q "SNMPv3 user: sentora-mac (SHA, AES, context public)" "$OUT/mac-status.txt" \
+    && ok "sentora-elk-node mac-tables: the user, each switch and a fresh read" || bad "mac-tables status: $(cat "$OUT/mac-status.txt")"
+n=$(waitcnt 'logs-mactable-*' '{"query":{"bool":{"must_not":{"term":{"event.action":"mac-seen"}}}}}' 2)
+[ "$(cnt 'logs-mactable-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"mac-new"}},{"term":{"source.mac":"02-AA-BB-CC-DD-EE"}},{"term":{"observer.ingress.interface.name":"5"}},{"term":{"mac.new":true}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-mactable-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"mac-moved"}},{"term":{"source.mac":"02-11-22-33-44-02"}},{"term":{"mac.moved_from":"2"}},{"term":{"observer.ingress.interface.name":"4"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-mactable-*' '{"query":{"match_all":{}}}')" = 21 ] \
+    && ok "a new device and a moved one are written; the 18 that stayed are not written again" || bad "second read: $n changes, $(cnt 'logs-mactable-*' '{"query":{"match_all":{}}}') records"
+in_box 'sentora-elk-node mac 02:11:22:33:44:02' > "$OUT/mac-find.txt" 2>&1; in_box 'sentora-elk-node mac 172.16.5.40' >> "$OUT/mac-find.txt" 2>&1
+grep -q 'now:   sw-edge-1 (.*) port 4 "office 4" VLAN 10' "$OUT/mac-find.txt" && grep -q 'before: sw-edge-1 (.*) port 2 "office 2" VLAN 10' "$OUT/mac-find.txt" \
+    && grep -q '^02-11-22-33-44-01  (172.16.5.40)' "$OUT/mac-find.txt" && ok "sentora-elk-node mac: where a device is now and was before, by MAC or by address" || bad "mac lookup: $(cat "$OUT/mac-find.txt")"
+in_box 'sentora-elk-node alerts' > "$OUT/mac-alerts.txt" 2>&1
+grep -q "New device 02-AA-BB-CC-DD-EE on sw-edge-1 port 5 (office 5)" "$OUT/mac-alerts.txt" && ! grep -q "New device 02-11-22-33-44" "$OUT/mac-alerts.txt" \
+    && ok "alert: the device never seen before (and none for the ones learnt on the first read)" || bad "mac alert: $(grep -i "device" "$OUT/mac-alerts.txt" | head -5)"
+in_box 'sentora-elk-node alerts set mac_skip 02-aa-bb' > /dev/null 2>&1
+! in_box 'sentora-elk-node alerts' | grep -q "New device 02-AA-BB-CC-DD-EE" && ok "alerts set mac_skip 02-aa-bb leaves that maker's devices out" || bad "mac_skip did not leave it out"
+in_box 'sentora-elk-node alerts set mac_skip' > /dev/null 2>&1
+in_box 'sentora-elk-node sources' | grep -q "^mac-tables on (1 switch(es))   read every 15 minutes, last change: 20" && ok "sentora-elk-node sources lists the MAC tables" || bad "sources has no mac-tables line"
+in_box 'sentora-elk-node mac-tables off' > /dev/null 2>&1
+! in_box 'test -s /etc/sentora-elk/sources/mactable || test -s /etc/sentora-elk-reader/snmp.json' && in_box 'sentora-elk-node sources' | grep -q "^mac-tables off" \
+    && ok "sentora-elk-node mac-tables off: the user and passphrases gone" || bad "mac-tables off left its settings"
+docker rm -f elk-snmpsim > /dev/null 2>&1
 # Active Directory: a domain controller's Winlogbeat on 6518 (TLS both ways); Filebeat stands in for it (the same protocol)
 in_box "sentora-elk-node windows $GW" > "$OUT/windows-on.txt" 2>&1 && grep -q "sentora-dc-$GW.ps1" "$OUT/windows-on.txt" && ok "sentora-elk-node windows: switched on, with the setup script" || bad "windows on: $(tail -5 "$OUT/windows-on.txt")"
 in_box "stat -c %a /root/sentora-dc-$GW.ps1" | grep -qx 600 && in_box "grep -q 'BEGIN PRIVATE KEY' /root/sentora-dc-$GW.ps1 && grep -q ':6518' /root/sentora-dc-$GW.ps1" \

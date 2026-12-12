@@ -238,6 +238,14 @@
       "type": "dashboardLink"
      },
      {
+      "destination": "sentora-macs",
+      "label": "Switch ports",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
       "destination": "sentora-m365",
       "label": "Microsoft 365",
       "options": {

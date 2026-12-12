@@ -629,6 +629,200 @@ def aruba(st, cfg, say=None):
     return "%d AP(s) (%d up), %d radio(s), %d client(s) (%d with a weak signal), %d new" % (len(up), nup, nrad, len(clients), weak, added)
 
 
+# ---- Switch MAC tables (sentora-elk-node mac-tables): SNMPv3 (authentication and encryption), read only ----
+# snmp.json: {"user", "auth": SHA|SHA-256|..., "priv": AES|AES-256|..., "authpass", "privpass", "context", "switches": [...]}.
+# Each switch every 15 minutes: which MAC address is on which port and VLAN (Q-BRIDGE-MIB, else BRIDGE-MIB without VLANs),
+# the ports' names and descriptions, and the ARP table (the address of each MAC, from the switches that route). A
+# document is written when a MAC is first on a port, moves, or every 6 hours while it stays (logs-mactable-default).
+# The passphrases go to net-snmp in a file of this user's alone, made for the run and deleted after it.
+SNMP_OIDS = {"sysname": "1.3.6.1.2.1.1.5.0", "baseport": "1.3.6.1.2.1.17.1.4.1.2", "ifname": "1.3.6.1.2.1.31.1.1.1.1",
+             "ifalias": "1.3.6.1.2.1.31.1.1.1.18", "qfdb": "1.3.6.1.2.1.17.7.1.2.2.1.2", "fdb": "1.3.6.1.2.1.17.4.3.1.2",
+             "vlanfdb": "1.3.6.1.2.1.17.7.1.4.2.1.3", "arp": "1.3.6.1.2.1.4.22.1.2"}
+MAC_EVERY = 900
+MAC_KEEP = 6 * 3600
+MAC_UPLINK = 8   # a port with more MAC addresses than this is a link to other switches (or a hub), not one device's
+
+
+def snmp_conf(cfg):
+    """The settings net-snmp reads (SNMPCONFPATH): this user's alone."""
+    d = os.path.join(STATE, "snmp")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, 0o700)
+    path = os.path.join(d, "snmp.conf")
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("defVersion 3\ndefSecurityName %s\ndefSecurityLevel authPriv\ndefAuthType %s\ndefPrivType %s\n"
+                "defAuthPassphrase %s\ndefPrivPassphrase %s\n%s" % (cfg["user"], cfg.get("auth") or "SHA", cfg.get("priv") or "AES",
+                                                                cfg["authpass"], cfg["privpass"],
+                                                                ("defContext %s\n" % cfg["context"]) if cfg.get("context") else ""))
+    os.replace(path + ".tmp", path)
+    return d
+
+
+def snmp_walk(d, host, oid, get=False, port=161):
+    """{oid suffix: value} (values as bytes for strings, int for numbers)."""
+    import subprocess
+    env = {"SNMPCONFPATH": d, "SNMP_PERSISTENT_DIR": d, "HOME": d, "PATH": "/usr/bin:/bin", "MIBS": "", "MIBDIRS": "/nonexistent"}
+    cmd = ["snmpget" if get else "snmpbulkwalk", "-m", "", "-On", "-Ox", "-Oq", "-t", "3", "-r", "1"]
+    if not get:
+        cmd += ["-Cr25"]
+    r = subprocess.run(cmd + [("udp:%s:%d" % (host, port)) if ":" not in host else ("udp6:[%s]:%d" % (host, port)), oid], env=env,
+                       capture_output=True, timeout=180, text=True)
+    if r.returncode != 0 and not r.stdout:
+        raise RuntimeError((r.stderr or "no answer").strip().splitlines()[-1][:200])
+    out = {}
+    pre = "." + oid + "."
+    for line in r.stdout.splitlines():
+        k, _, v = line.partition(" ")
+        if get and k == "." + oid:
+            sfx = ""
+        elif k.startswith(pre):
+            sfx = k[len(pre):]
+        else:
+            continue
+        v = v.strip()
+        if v.startswith('"'):
+            v = v.strip('"').strip()
+            try:
+                out[sfx] = bytes.fromhex(v.replace(" ", "")) if v else b""
+            except ValueError:
+                out[sfx] = v.encode()
+        elif re.fullmatch(r"-?\d+", v):
+            out[sfx] = int(v)
+        elif re.fullmatch(r"([0-9A-Fa-f]{2} ?)+", v):
+            out[sfx] = bytes.fromhex(v.replace(" ", ""))
+    return out
+
+
+def mac_text(b):
+    return "-".join("%02X" % x for x in b)
+
+
+def text(v):
+    return v.decode("utf-8", "replace").strip("\x00 ")[:200] if isinstance(v, bytes) else str(v)[:200]
+
+
+def mactable(say=None, force=False):
+    cfg = load(os.path.join(CONF, "snmp.json"), {})
+    if not (isinstance(cfg, dict) and cfg.get("switches") and all(cfg.get(k) for k in ("user", "authpass", "privpass"))):
+        return None
+    # (one read at a time: the service and a check run by hand would otherwise both write what they found)
+    import fcntl
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "mactable.lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        return mactable_read(cfg, say, force)
+
+
+def mactable_read(cfg, say, force):
+    sp = os.path.join(STATE, "mactable.json")
+    st = load(sp, {})
+    if not force and time.time() - st.get("at", 0) < MAC_EVERY - 30:
+        return None
+    st["at"] = time.time()
+    known = st.setdefault("known", {})       # MAC -> first seen (any switch)
+    seen = st.setdefault("seen", {})         # switch -> {MAC|VLAN: [port, written]}
+    polled = st.setdefault("polled", [])     # switches read at least once (their first read finds nothing "new")
+    d = snmp_conf(cfg)
+    t = now()
+    stamp = iso(t)
+    out, docs, tables, arp = {}, [], {}, {}
+    pt = int(cfg.get("port") or 161)
+    try:
+        for sw in cfg["switches"][:1000]:
+            try:
+                name = text(snmp_walk(d, sw, SNMP_OIDS["sysname"], get=True, port=pt).get("", b"")) or sw
+                base = snmp_walk(d, sw, SNMP_OIDS["baseport"], port=pt)
+                ifn = snmp_walk(d, sw, SNMP_OIDS["ifname"], port=pt)
+                ifa = snmp_walk(d, sw, SNMP_OIDS["ifalias"], port=pt)
+                fdb = snmp_walk(d, sw, SNMP_OIDS["qfdb"], port=pt)
+                q = True
+                if not fdb:
+                    fdb, q = snmp_walk(d, sw, SNMP_OIDS["fdb"], port=pt), False
+                vmap = {}
+                if q:
+                    for k, v in snmp_walk(d, sw, SNMP_OIDS["vlanfdb"], port=pt).items():
+                        parts = k.split(".")
+                        if len(parts) == 2 and isinstance(v, int):
+                            vmap[v] = int(parts[1])
+                for k, v in snmp_walk(d, sw, SNMP_OIDS["arp"], port=pt).items():
+                    parts = k.split(".")
+                    if len(parts) == 5 and isinstance(v, bytes) and len(v) == 6:
+                        arp.setdefault(mac_text(v), ".".join(parts[1:]))
+                rows = []
+                for k, port in fdb.items():
+                    parts = k.split(".")
+                    if not isinstance(port, int) or port <= 0 or len(parts) != (7 if q else 6):
+                        continue
+                    m = bytes(int(x) for x in parts[-6:])
+                    if m[0] & 1:
+                        continue  # (multicast)
+                    fid = int(parts[0]) if q else None
+                    vlan = vmap.get(fid, fid) if q else None
+                    idx = base.get(str(port), port)
+                    rows.append((mac_text(m), vlan, port, idx))
+                tables[sw] = (name, rows, ifn, ifa)
+                out["mac " + sw] = "%d MAC addresses (%s)" % (len(rows), name)
+            except Exception as e:
+                out["mac " + sw] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
+    finally:
+        try:
+            os.remove(os.path.join(d, "snmp.conf"))
+        except OSError:
+            pass
+    for sw, (name, rows, ifn, ifa) in tables.items():
+        per_port = {}
+        for mac, vlan, port, idx in rows:
+            per_port[port] = per_port.get(port, 0) + 1
+        old = seen.get(sw, {})
+        new_seen = {}
+        first = sw not in polled
+        for mac, vlan, port, idx in rows:
+            key = "%s|%s" % (mac, vlan if vlan is not None else "")
+            prev = old.get(key)
+            uplink = per_port[port] > MAC_UPLINK
+            never = mac not in known
+            if never:
+                known[mac] = stamp
+            if prev and prev[0] == port and time.time() - prev[1] < MAC_KEEP:
+                new_seen[key] = prev
+                continue
+            act = "mac-new" if never and not first else ("mac-moved" if prev and prev[0] != port else "mac-seen")
+            doc = {"@timestamp": stamp, "event": {"module": "mactable", "dataset": "mactable", "kind": "state", "action": act},
+                   "observer": {"ip": sw, "name": name, "type": "switch",
+                                "ingress": {"interface": {"id": str(idx), "name": text(ifn.get(str(idx), b"")) or str(port),
+                                                          "alias": text(ifa.get(str(idx), b""))}}},
+                   "source": {"mac": mac},
+                   "mac": {"oui": mac[:8], "port_macs": per_port[port], "uplink": uplink, "new": act == "mac-new"},
+                   "message": "%s on %s port %s%s" % (mac, name, text(ifn.get(str(idx), b"")) or port, (" VLAN %s" % vlan) if vlan is not None else "")}
+            if vlan is not None:
+                doc["observer"]["ingress"]["vlan"] = {"id": str(vlan)}
+            if mac in arp:
+                doc["source"]["ip"] = arp[mac]
+            if act == "mac-moved":
+                doc["mac"]["moved_from"] = str(prev[0])
+            if not doc["observer"]["ingress"]["interface"]["alias"]:
+                del doc["observer"]["ingress"]["interface"]["alias"]
+            docs.append((hashlib.sha1(("%s|%s|%s" % (sw, key, stamp)).encode()).hexdigest(), doc))
+            new_seen[key] = [port, time.time()]
+        seen[sw] = new_seen
+        if first:
+            polled.append(sw)
+    # (at most 200,000 MAC addresses remembered: past that, those first seen longest ago go)
+    if len(known) > 200000:
+        for k in sorted(known, key=known.get)[:len(known) - 200000]:
+            del known[k]
+    n = 0
+    for i in range(0, len(docs), 2000):
+        n += bulk(docs[i:i + 2000], "logs-mactable-default")
+    tmp = sp + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f)
+    os.replace(tmp, sp)
+    out["mac"] = "%d switches read, %d records written, %d MAC addresses known" % (len(tables), n, len(known))
+    return out
+
+
 def run(say=None):
     cfg = load(os.path.join(CONF, "m365.json"), {})
     st = load(os.path.join(STATE, "state.json"), {})
@@ -665,6 +859,12 @@ def run(say=None):
             out[k] = "the controller said %d %s" % (e.code, {401: "the user or password is not right", 403: "that user may not read this"}.get(e.code, ""))
         except Exception as e:
             out[k] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
+    try:
+        m = mactable(say, force=bool(say))
+        if m:
+            out.update(m)
+    except Exception as e:
+        out["mac"] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
     st["last"] = {"time": int(time.time()), "parts": out}
     save_state(st)
     if say:

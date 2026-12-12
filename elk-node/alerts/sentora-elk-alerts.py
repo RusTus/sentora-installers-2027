@@ -78,6 +78,7 @@ WATCH = {
     "ad_skip": [],           # Active Directory: account names not counted for failed logons (wildcards, e.g. device accounts)
     "rdp_from": [],          # Active Directory: the addresses (or networks) remote desktop to a domain controller may come from
     "veeam_skip": [],        # Veeam: machines not watched for old backups (wildcards, e.g. a retired machine still in a job)
+    "mac_skip": [],          # switch MAC tables: devices not alerted as new: MAC beginnings (02-AA-BB, a maker's) or vlan:N (a guest VLAN)
 }
 
 
@@ -432,6 +433,7 @@ def check():
 
     vpn_checks(L, W, found)
     webfilter_checks(L, W, found)
+    mactable_checks(W, found)
 
     # Windows member servers (when switched on): an unexpected restart or blue screen in the last day, a service that crashed
     # in the last hour
@@ -959,6 +961,43 @@ def webfilter_checks(L, W, found):
             found.append(("wf-quiet:" + slug(b["key"]), "warning", "Web filter %s sent nothing for %d minutes" % (b["key"], (time.time() - last / 1000.0) // 60),
                           "The web filter %s sent nothing to the Elk node since %s. Check that it runs and that its SIEM export is on."
                           % (b["key"], at_utc((b.get("last") or {}).get("value_as_string"))), "sentora-webfilter"))
+
+
+def mac_norm(v):
+    """A MAC address or its beginning as the MAC tables write it: AA-BB-CC (any of : - . or none between)."""
+    h = "".join(c for c in str(v).upper() if c in "0123456789ABCDEF")
+    return "-".join(h[i:i + 2] for i in range(0, len(h) - len(h) % 2, 2))
+
+
+def mactable_checks(W, found):
+    """The switches' MAC tables (when switched on): a device never seen before on any switch, on a port that is not a link
+    to other switches, in the last day (at most 20; mac_skip leaves out a maker's or a guest VLAN's)."""
+    pre = [mac_norm(x) for x in W.get("mac_skip", []) if not x.lower().startswith("vlan:") and mac_norm(x)]
+    vl = [x.split(":", 1)[1].strip() for x in W.get("mac_skip", []) if x.lower().startswith("vlan:")]
+    r = search("logs-mactable-*", {"size": 200, "sort": [{"@timestamp": "desc"}],
+        "_source": ["@timestamp", "source.mac", "source.ip", "observer.name", "observer.ip", "observer.ingress", "mac.oui"],
+        "query": {"bool": {"filter": [{"term": {"mac.new": True}}, {"term": {"mac.uplink": False}}, {"range": {"@timestamp": {"gte": "now-24h"}}}]}}})
+    n = 0
+    for h in r.get("hits", {}).get("hits", []):
+        x = h["_source"]
+        mac = str((x.get("source") or {}).get("mac") or "")
+        ing = (x.get("observer") or {}).get("ingress") or {}
+        vlan = str((ing.get("vlan") or {}).get("id") or "")
+        if not mac or any(mac.startswith(p) for p in pre) or (vlan and vlan in vl):
+            continue
+        n += 1
+        if n > 20:
+            break
+        itf = ing.get("interface") or {}
+        port = str(itf.get("name") or itf.get("id") or "?")[:60] + ((" (%s)" % str(itf["alias"])[:60]) if itf.get("alias") else "")
+        sw = str((x.get("observer") or {}).get("name") or (x.get("observer") or {}).get("ip") or "?")[:60]
+        ip = str((x.get("source") or {}).get("ip") or "")
+        found.append(("mac-new:" + slug(mac), "warning", "New device %s on %s port %s" % (mac, sw, port[:60]),
+                      "A device never seen before on any switch, %s%s, appeared on the switch %s, port %s%s (%s). If nobody plugged "
+                      "in something new there, go and look. (sentora-elk-node mac %s shows where it is now; a maker's or a guest "
+                      "VLAN's devices are left out with sentora-elk-node alerts set mac_skip 02-AA-BB vlan:30.)"
+                      % (mac, (" at " + ip[:45]) if ip else "", sw, port, (", VLAN " + vlan[:8]) if vlan else "", at_utc(x.get("@timestamp")), mac),
+                      "sentora-macs"))
 
 
 def save(found):

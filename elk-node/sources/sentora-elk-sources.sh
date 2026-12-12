@@ -39,6 +39,10 @@
 #                                        the filter's certificate request (CSR), signs it for that address and prints the
 #                                        certificate and this node's authority to paste into the filter
 #   sentora-elk-node webfilter off [ADDRESS]   stop taking that web filter (or all of them)
+#   sentora-elk-node mac-tables on USER [auth=SHA-256] [priv=AES-256] [context=NAME] SWITCH...   the switches' MAC tables
+#                                        over SNMPv3 (read only), every 15 minutes: which device is on which port and VLAN;
+#                                        mac-tables add|remove SWITCH..., mac-tables off, mac-tables (what is read)
+#   sentora-elk-node mac MAC|ADDRESS     which switch port a device is on now, and where it was before
 #   sentora-elk-node SOURCE off          stop taking it (what came in stays until the keeping time ends)
 #   sentora-elk-node sources             what is on, and when each last sent something
 #
@@ -61,6 +65,31 @@ FAMILY=$(cat $C/family 2> /dev/null); FAMILY=${FAMILY:-deb}
 pkg_has() { if [ "$FAMILY" = deb ]; then dpkg -s "$1" > /dev/null 2>&1; else rpm -q "$1" > /dev/null 2>&1; fi; }
 pkg_add() { if [ "$FAMILY" = deb ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Dpkg::Options::=--force-confold "$@"; else dnf -y -q install "$@"; fi; }
 ip_ok() { [[ "$1" =~ ^[0-9a-fA-F:.]+$ ]] && python3 -I -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$1" 2> /dev/null; }
+# addresses, ranges (172.16.0.132-135) and networks (172.16.32.0/27), each checked, one per line (at most 256)
+addr_list() { python3 -I -c '
+import ipaddress, sys
+out = []
+for a in sys.argv[1:]:
+    for x in a.replace(",", " ").split():
+        try:
+            if "/" in x:
+                n = ipaddress.ip_network(x, strict=False)
+                if n.num_addresses > 256: sys.exit("Too big (256 at most): " + x)
+                out += list(n.hosts()) if n.num_addresses > 2 else list(n)
+            elif "-" in x:
+                f, t = x.split("-", 1)
+                f = ipaddress.ip_address(f)
+                t = ipaddress.ip_address(t) if "." in t or ":" in t else ipaddress.ip_address(str(f).rsplit(".", 1)[0] + "." + t)
+                if not 0 <= int(t) - int(f) < 256: sys.exit("Not a range (256 at most): " + x)
+                out += [ipaddress.ip_address(i) for i in range(int(f), int(t) + 1)]
+            else:
+                out.append(ipaddress.ip_address(x))
+        except ValueError:
+            sys.exit("Not an address, range or network: " + x)
+seen = []
+[seen.append(str(i)) for i in out if str(i) not in seen]
+if len(seen) > 256: sys.exit("256 addresses at a time at most")
+print("\n".join(seen))' "$@"; }
 es() { curl -sS --cacert $C/http_ca.crt -u "elastic:$(cat $C/elastic.pw)" -H 'Content-Type: application/json' "$@"; }
 
 # rsyslog's own user and group (Ubuntu drops to syslog:syslog after start)
@@ -255,7 +284,7 @@ rsyslog_conf() {
 
 # the reader (Microsoft 365): on while it has something to read
 reader() {
-    if [ -s "$SRC/m365" ] || [ -s "$SRC/veeam-api" ] || [ -s "$SRC/aruba-api" ]; then
+    if [ -s "$SRC/m365" ] || [ -s "$SRC/veeam-api" ] || [ -s "$SRC/aruba-api" ] || [ -s "$SRC/mactable" ]; then
         systemctl enable sentora-elk-reader > /dev/null 2>&1; systemctl restart sentora-elk-reader
     else
         systemctl disable --now sentora-elk-reader > /dev/null 2>&1
@@ -298,7 +327,7 @@ UNIT_EOF
 # which sources are on, for the alerts service (the panel shows it): on or off only, no addresses
 publish() {
     local s out='{'
-    for s in fortigate veeam m365 windows winserver vsphere aruba sflow webfilter; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
+    for s in fortigate veeam m365 windows winserver vsphere aruba sflow webfilter mactable; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
     out="${out%, }}"
     [ -d /etc/sentora-elk-alerts ] && { printf '%s\n' "$out" > /etc/sentora-elk-alerts/sources.json; chown root:sentora-elk-alerts /etc/sentora-elk-alerts/sources.json; chmod 640 /etc/sentora-elk-alerts/sources.json; }
 }
@@ -705,30 +734,7 @@ if g.get("waiting"): print("  waiting for Logstash: %d" % g["waiting"])' ;;
         [[ "$grp" =~ ^[a-z][a-z0-9-]{0,19}$ ]] || { say "sentora-elk-node switches add|remove GROUP ADDRESS...   (GROUP: a short name in small letters, e.g. aruba or arista)"; exit 2; }
         shift 3
         # (addresses, ranges a.b.c.d-e and networks, each checked; at most 256 at a time)
-        list=$(python3 -I -c '
-import ipaddress, sys
-out = []
-for a in sys.argv[1:]:
-    for x in a.replace(",", " ").split():
-        try:
-            if "/" in x:
-                n = ipaddress.ip_network(x, strict=False)
-                if n.num_addresses > 256: sys.exit("Too big (256 at most): " + x)
-                out += list(n.hosts()) if n.num_addresses > 2 else list(n)
-            elif "-" in x:
-                f, t = x.split("-", 1)
-                f = ipaddress.ip_address(f)
-                t = ipaddress.ip_address(t) if "." in t or ":" in t else ipaddress.ip_address(str(f).rsplit(".", 1)[0] + "." + t)
-                if not 0 <= int(t) - int(f) < 256: sys.exit("Not a range (256 at most): " + x)
-                out += [ipaddress.ip_address(i) for i in range(int(f), int(t) + 1)]
-            else:
-                out.append(ipaddress.ip_address(x))
-        except ValueError:
-            sys.exit("Not an address, range or network: " + x)
-seen = []
-[seen.append(str(i)) for i in out if str(i) not in seen]
-if len(seen) > 256: sys.exit("256 switches at a time at most")
-print("\n".join(seen))' "$@") || { say "$list"; exit 2; }
+        list=$(addr_list "$@") || { say "$list"; exit 2; }
         touch "$SRC/aruba"
         case "$act" in
             add)
@@ -858,6 +864,139 @@ print(json.dumps({"controllers": l}))' "$a" "$u" "$fp" || exit 1
         reader
         sleep 3
         runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check | grep -E "^aruba $a " ;;
+    mac-tables)
+        # the switches' MAC tables over SNMPv3 (authentication and encryption, a read-only user), read by the reader every
+        # 15 minutes. /etc/sentora-elk-reader/snmp.json holds the user, its passphrases and the switches; $SRC/mactable the
+        # switches alone (one per line)
+        MJ=/etc/sentora-elk-reader/snmp.json
+        mj_write() { # python that turns the settings into the new ones (reads $MJ, writes $MJ.new)
+            python3 -I -c "$1" "$MJ" "${@:2}" > "$MJ.new" || { rm -f "$MJ.new"; exit 1; }
+            chown root:sentora-elk-reader "$MJ.new"; chmod 640 "$MJ.new"; mv "$MJ.new" "$MJ"
+        }
+        MJ_LOAD='import json,sys
+try: c = json.load(open(sys.argv[1]))
+except Exception: c = {}
+c = c if isinstance(c, dict) else {}
+l = [x for x in c.get("switches") or [] if isinstance(x, str)]
+'
+        mj_list() { python3 -I -c "$MJ_LOAD"'print("\n".join(l))' "$MJ" > "$SRC/mactable.new"; mv "$SRC/mactable.new" "$SRC/mactable"; chmod 600 "$SRC/mactable"; [ -s "$SRC/mactable" ] || rm -f "$SRC/mactable"; }
+        mj_check() {
+            sleep 2
+            runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check | grep -E "^mac"
+        }
+        act=${2:-}
+        case "$act" in
+            "")
+                [ -s "$SRC/mactable" ] || { say "The MAC tables are not read. sentora-elk-node mac-tables on USER SWITCH...   (SNMPv3, a read-only user)"; exit 0; }
+                say "SNMPv3 user: $(python3 -I -c "$MJ_LOAD"'print("%s (%s, %s%s)" % (c.get("user"), c.get("auth"), c.get("priv"), (", context " + c["context"]) if c.get("context") else ""))' "$MJ")"
+                while read -r a; do
+                    [ -n "$a" ] || continue
+                    r=$(es "https://127.0.0.1:9200/logs-mactable-*/_search?size=0&filter_path=aggregations" -d "{\"query\":{\"bool\":{\"filter\":[{\"term\":{\"observer.ip\":\"$a\"}},{\"range\":{\"@timestamp\":{\"gte\":\"now-7d\"}}}]}},\"aggs\":{\"m\":{\"cardinality\":{\"field\":\"source.mac\"}},\"l\":{\"max\":{\"field\":\"@timestamp\"}},\"n\":{\"terms\":{\"field\":\"observer.name\",\"size\":1}}}}" 2> /dev/null)
+                    printf '  %-16s %s\n' "$a" "$(printf '%s' "$r" | python3 -I -c 'import json,sys
+try: a = json.load(sys.stdin)["aggregations"]
+except Exception: print("nothing read yet"); sys.exit()
+n = a["n"]["buckets"]
+print("%-22s %d MAC addresses this week, last change: %s" % (n[0]["key"] if n else "-", a["m"]["value"], a["l"].get("value_as_string") or "-"))')"
+                done < "$SRC/mactable"
+                mj_check; exit 0 ;;
+            off)
+                rm -f "$SRC/mactable"; install -m 640 -o root -g sentora-elk-reader /dev/null "$MJ"
+                publish; reader; say "The MAC tables are no longer read (what was read stays until the keeping time ends)."; exit 0 ;;
+            add|remove)
+                [ -s "$MJ" ] && [ -s "$SRC/mactable" ] || { say "First: sentora-elk-node mac-tables on USER SWITCH..."; exit 2; }
+                shift 2; list=$(addr_list "$@") || { say "$list"; exit 2; }
+                [ -n "$list" ] || { say "sentora-elk-node mac-tables $act SWITCH...   (addresses, 172.16.0.132-135 or 172.16.32.0/27)"; exit 2; }
+                printf '%s\n' "$list" | mj_write "$MJ_LOAD"'new = sys.stdin.read().split()
+l = [x for x in l if x not in new] + (new if sys.argv[2] == "add" else [])
+if len(l) > 1000: sys.exit("1000 switches at most")
+c["switches"] = l
+print(json.dumps(c))' "$act"
+                mj_list
+                [ -s "$SRC/mactable" ] || { install -m 640 -o root -g sentora-elk-reader /dev/null "$MJ"; say "No switches left: the MAC tables are no longer read."; }
+                publish; reader; [ -s "$SRC/mactable" ] && mj_check; exit 0 ;;
+            on) ;;
+            *) say "sentora-elk-node mac-tables on USER [auth=SHA|SHA-256|SHA-512] [priv=AES|AES-256] [context=NAME] SWITCH...   (or: add|remove SWITCH..., off)"; exit 2 ;;
+        esac
+        u=${3:-}; shift 3 2> /dev/null || shift $#
+        [[ "$u" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || { say "sentora-elk-node mac-tables on USER [auth=SHA-256] [priv=AES-256] [context=NAME] SWITCH...   (the switches' SNMPv3 user, read only)"; exit 2; }
+        au=SHA; pr=AES; cx=""; po=161; addrs=()
+        for x in "$@"; do
+            case "$x" in
+                auth=SHA|auth=SHA-224|auth=SHA-256|auth=SHA-384|auth=SHA-512) au=${x#auth=} ;;
+                priv=AES|priv=AES-128|priv=AES-192|priv=AES-256) pr=${x#priv=}; [ "$pr" = AES-128 ] && pr=AES ;;
+                auth=*|priv=*) say "Not taken: $x (authentication SHA, SHA-224, SHA-256, SHA-384 or SHA-512; encryption AES, AES-192 or AES-256: MD5 and DES are not safe)"; exit 2 ;;
+                context=*) cx=${x#context=}; [[ "$cx" =~ ^[A-Za-z0-9._-]{0,32}$ ]] || { say "Not a context name: $cx"; exit 2; } ;;
+                port=*) po=${x#port=}; [[ "$po" =~ ^[0-9]{1,5}$ ]] && [ "$po" -ge 1 ] && [ "$po" -le 65535 ] || { say "Not a port: $po"; exit 2; } ;;
+                *) addrs+=("$x") ;;
+            esac
+        done
+        list=$(addr_list "${addrs[@]}") || { say "$list"; exit 2; }
+        [ -n "$list" ] || { say "Which switches? sentora-elk-node mac-tables on $u SWITCH...   (addresses, 172.16.0.132-135 or 172.16.32.0/27)"; exit 2; }
+        # (net-snmp's snmpbulkwalk; the switches answer on UDP 161: nothing comes in, so the firewall stays as it is)
+        if ! command -v snmpbulkwalk > /dev/null 2>&1; then
+            say "Installing net-snmp's tools..."
+            if [ "$FAMILY" = deb ]; then pkg_add snmp > $C/snmp-install.log 2>&1; else pkg_add net-snmp-utils > $C/snmp-install.log 2>&1; fi \
+                || { say "Could not install them (see $C/snmp-install.log)."; exit 1; }
+        fi
+        # (the passphrases from the keyboard, or two lines on standard input; never on the command line)
+        read -r -s -p "The authentication passphrase of $u: " ap; echo
+        read -r -s -p "The encryption (privacy) passphrase of $u: " pp; echo
+        for v in "$ap" "$pp"; do
+            [ ${#v} -ge 8 ] && [ ${#v} -le 128 ] && [[ "$v" =~ ^[!-~]+$ ]] && [[ "$v" != *'#'* ]] \
+                || { say "A passphrase here is 8 to 128 characters without spaces or # (what SNMPv3 and net-snmp's settings take)."; exit 2; }
+        done
+        { printf '%s\n%s\n' "$ap" "$pp"; printf '%s\n' "$list"; } | mj_write 'import json,sys
+ap = sys.stdin.readline().rstrip("\n"); pp = sys.stdin.readline().rstrip("\n")
+l = sys.stdin.read().split()
+c = {"user": sys.argv[2], "auth": sys.argv[3], "priv": sys.argv[4], "authpass": ap, "privpass": pp, "switches": l}
+if sys.argv[5]: c["context"] = sys.argv[5]
+if sys.argv[6] != "161": c["port"] = int(sys.argv[6])
+print(json.dumps(c))' "$u" "$au" "$pr" "$cx" "$po"
+        unset ap pp
+        mj_list
+        # (a fresh start: what the reader remembers of earlier switches would make their devices look moved or new)
+        rm -f /var/lib/sentora-elk-reader/mactable.json
+        publish; reader
+        say "Reading $(grep -c . "$SRC/mactable") switch(es) as $u ($au, $pr). The first read only learns what is there; a device"
+        say "that appears after it alerts as new (sentora-elk-node alerts). On each switch (read-only; example, ArubaOS-Switch):"
+        say "  snmpv3 enable"
+        say "  snmpv3 user $u auth $(printf '%s' "$au" | tr -d - | tr A-Z a-z) PASSPHRASE priv $(printf '%s' "$pr" | tr -d - | tr A-Z a-z) PASSPHRASE"
+        say "  snmpv3 group operatorauth user $u sec-model ver3"
+        mj_check ;;
+    mac)
+        # which switch port a device is on, from the MAC tables: by MAC (any of : - . or none between) or by IP address
+        q=${2:-}
+        if ip_ok "$q"; then f=source.ip; v=$q
+        else
+            v=$(printf '%s' "$q" | tr -d ':.-' | tr a-f A-F)
+            [[ "$v" =~ ^[0-9A-F]{12}$ ]] || { say "sentora-elk-node mac MAC-ADDRESS|IP-ADDRESS   (e.g. aa:bb:cc:dd:ee:ff, aabb.ccdd.eeff or 172.16.5.40)"; exit 2; }
+            f=source.mac; v=$(printf '%s' "$v" | sed 's/../&-/g; s/-$//')
+        fi
+        es "https://127.0.0.1:9200/logs-mactable-*/_search" -d "{\"size\":200,\"sort\":[{\"@timestamp\":\"desc\"}],\"_source\":[\"@timestamp\",\"source\",\"observer\",\"mac\",\"event.action\"],\"query\":{\"term\":{\"$f\":\"$v\"}}}" 2> /dev/null | python3 -I -c 'import json,sys
+q = sys.argv[1]
+try: hits = [h["_source"] for h in json.load(sys.stdin)["hits"]["hits"]]
+except Exception: print("The MAC tables could not be searched (sentora-elk-node mac-tables)."); sys.exit(1)
+if not hits: print("%s is in no switch MAC table read (in the keeping time)." % q); sys.exit(1)
+def where(x):
+    o = x.get("observer") or {}; i = (o.get("ingress") or {}).get("interface") or {}; v = ((o.get("ingress") or {}).get("vlan") or {}).get("id")
+    return "%s (%s) port %s%s%s" % (o.get("name") or "-", o.get("ip") or "-", i.get("name") or i.get("id") or "?", (" \"%s\"" % i["alias"]) if i.get("alias") else "", (" VLAN %s" % v) if v else "")
+for mac in sorted(set((x.get("source") or {}).get("mac") or "?" for x in hits)):
+    mine = [x for x in hits if (x.get("source") or {}).get("mac") == mac]
+    ips = sorted(set((x.get("source") or {}).get("ip") for x in mine if (x.get("source") or {}).get("ip")))
+    edge = [x for x in mine if not (x.get("mac") or {}).get("uplink")]
+    now = (edge or mine)[0]
+    print("%s%s" % (mac, ("  (" + ", ".join(ips[:5]) + ")") if ips else ""))
+    print("  now:   %s   last recorded %s%s" % (where(now), now["@timestamp"], "" if edge else "   (only seen on links between switches)"))
+    first = min(x["@timestamp"] for x in mine)
+    seen, names = [], [where(now)]
+    for x in mine:
+        w = where(x)
+        if w not in names and not (x.get("mac") or {}).get("uplink"):
+            names.append(w); seen.append((w, x["@timestamp"]))
+    for w, t in seen[:10]:
+        print("  before: %s   (%s)" % (w, t))
+    print("  first recorded: %s" % first)
+' "$q" ;;
     sources)
         if [ -s "$SRC/fortigate" ]; then
             while read -r d _; do
@@ -915,7 +1054,11 @@ print(json.dumps({"controllers": l}))' "$a" "$u" "$fp" || exit 1
         else printf '%-10s off\n' "webfilter"; fi
         if [ -s "$SRC/sflow" ]; then
             while read -r a _; do [ -n "$a" ] && printf '%-10s on (%s)   last sample: %s\n' "sflow" "$a" "$(sflow_last "$a")"; done < "$SRC/sflow"
-        else printf '%-10s off\n' "sflow"; fi ;;
+        else printf '%-10s off\n' "sflow"; fi
+        if [ -s "$SRC/mactable" ]; then
+            last=$(es "https://127.0.0.1:9200/logs-mactable-*/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
+            printf '%-10s on (%s switch(es))   read every 15 minutes, last change: %s\n' "mac-tables" "$(grep -c . "$SRC/mactable")" "${last:-nothing yet}"
+        else printf '%-10s off\n' "mac-tables"; fi ;;
     refresh)
         # (the installer's --update: the newest pipelines and settings for what is on)
         apply > /dev/null ;;

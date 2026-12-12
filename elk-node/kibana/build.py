@@ -447,7 +447,7 @@ SOURCES = [("sentora-today", "Today"), ("sentora-week", "Week"), ("sentora-flows
            ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"), ("sentora-blocked", "FortiGate: blocked"), ("sentora-wan", "Internet lines"), ("sentora-webfilter", "Web filter"),
            ("sentora-internet", "Internet use"), ("sentora-veeam", "Veeam backups"), ("sentora-coverage", "Backup coverage"),
            ("sentora-ad", "Active Directory"), ("sentora-winservers", "Windows servers"), ("sentora-vsphere", "vSphere"), ("sentora-wifiwall", "Wi-Fi wall"), ("sentora-wifi", "Wi-Fi"), ("sentora-wifihealth", "Wi-Fi health"),
-           ("sentora-switches", "Switches"), ("sentora-m365", "Microsoft 365"), ("sentora-shop", "Online store"), ("sentora-funnel", "Store funnel")]
+           ("sentora-switches", "Switches"), ("sentora-macs", "Switch ports"), ("sentora-m365", "Microsoft 365"), ("sentora-shop", "Online store"), ("sentora-funnel", "Store funnel")]
 FGT = {"type": "data_view_reference", "ref_id": "sentora-fortigate"}
 VEEAM = {"type": "data_view_reference", "ref_id": "sentora-veeam"}
 M365 = {"type": "data_view_reference", "ref_id": "sentora-m365"}
@@ -1413,6 +1413,39 @@ BOARDS["sentora-switches"] = build_src("sentora-switches", "Switches", [
                   "Every line is in Discover (data view Aruba) with its full text; a flapping port is often a bad cable or a device that keeps restarting."))],
 ])
 BOARDS["sentora-switches"]["time_range"] = {"from": "now-7d", "to": "now"}
+
+# The switches' MAC tables (sentora-elk-node mac-tables): which device is on which switch port and VLAN, written when a
+# device first shows on a port, moves, and every 6 hours while it stays (so "now" is the last 6 hours). Ports with more
+# than 8 devices are links to other switches (mac.uplink) and left out of "where is it".
+MT = {"type": "data_view_reference", "ref_id": "sentora-mactable"}
+EDGE = "mac.uplink : false"
+SIXH = ' and @timestamp >= "now-6h"'
+NAMES.update({"source.mac": "Device (MAC)", "observer.ingress.interface.name": "Port", "observer.ingress.interface.alias": "Port name",
+              "observer.ingress.vlan.id": "VLAN", "mac.oui": "Maker (first half)", "mac.moved_from": "Was on port"})
+BOARDS["sentora-macs"] = build_src("sentora-macs", "Switch ports", [
+    [(8, 6, tile("Devices on the switches now", MT, EDGE + SIXH, UNIQ("source.mac"), {"type": "static", "color": BLUE})),
+     (8, 6, tile("With an address known", MT, EDGE + " and source.ip : *" + SIXH, UNIQ("source.mac"), {"type": "static", "color": BLUE})),
+     (8, 6, tile("Switches read", MT, "observer.ip : *" + SIXH, UNIQ("observer.ip"), {"type": "static", "color": BLUE})),
+     (8, 6, tile("New devices, 24 hours", MT, "mac.new : true and " + EDGE + DAY, UNIQ("source.mac"), LOW(1, 5))),
+     (8, 6, tile("Moved, 24 hours", MT, 'event.action : "mac-moved" and ' + EDGE + DAY, UNIQ("source.mac"), LOW(5, 20))),
+     (8, 6, tile("Ports to other switches", MT, "mac.uplink : true" + SIXH, UNIQ("observer.ingress.interface.id"), {"type": "static", "color": BLUE}))],
+    [(48, 15, lastd("Where each device is (newest record; search a MAC or address above)", MT, EDGE,
+                    [("observer.name", "Switch", None), ("observer.ingress.interface.name", "Port", None), ("observer.ingress.interface.alias", "Port name", None),
+                     ("observer.ingress.vlan.id", "VLAN", None), ("source.ip", "Address", None), ("event.action", "Last", None)], ["source.mac"], 500))],
+    [(24, 12, counts("New devices (never seen before on any switch)", MT, "mac.new : true and " + EDGE, ["source.mac", "observer.name", "observer.ingress.interface.name"], 30)),
+     (24, 12, counts("Devices that moved", MT, 'event.action : "mac-moved" and ' + EDGE, ["source.mac", "observer.name", "observer.ingress.interface.name"], 30))],
+    [(24, 12, {"type": "data_table", "title": "Busiest ports (devices on each)", "data_source": MT, "query": q(SIXH[5:]),
+               "metrics": [UNIQ("source.mac", "Devices")],
+               "rows": [{"operation": "terms", "fields": ["observer.name"], "limit": 20, "label": "Switch", "rank_by": {"type": "metric", "metric_index": 0, "direction": "desc"}},
+                        {"operation": "terms", "fields": ["observer.ingress.interface.name"], "limit": 8, "label": "Port", "rank_by": {"type": "metric", "metric_index": 0, "direction": "desc"}}]}),
+     (12, 12, ring("Devices by VLAN", MT, EDGE + SIXH, "observer.ingress.vlan.id", UNIQ("source.mac", "Devices"), 12)),
+     (12, 12, ring("Makers (first half of the MAC)", MT, EDGE + SIXH, "mac.oui", UNIQ("source.mac", "Devices"), 12))],
+    [(48, 11, overtime("New and moved devices over time", MT, 'event.action : ("mac-new" or "mac-moved") and ' + EDGE, [UNIQ("source.mac", "Devices")], "event.action", 2, "bar_stacked"))],
+    [(48, 3, note("Read from the switches over SNMPv3, read only, every 15 minutes (sentora-elk-node mac-tables). On the node, sentora-elk-node mac "
+                  "AA:BB:CC:DD:EE:FF (or an address) tells which port a device is on and where it was before. Alerts: a device never seen before; "
+                  "leave out a maker's or a guest VLAN's with sentora-elk-node alerts set mac_skip 02-AA-BB vlan:30."))],
+])
+BOARDS["sentora-macs"]["time_range"] = {"from": "now-7d", "to": "now"}
 
 # ---- zGod (the add-on, Log Forwarder 214+): every account's figures once an hour, the server's, what zGod did
 ZG = 'sentora.log : "zgod"'

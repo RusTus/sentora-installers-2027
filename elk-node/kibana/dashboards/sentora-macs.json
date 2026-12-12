@@ -1,0 +1,898 @@
+{
+ "description": "Made by the Sentora Elk node installer; a copy with another name keeps your own changes (an update replaces this one).",
+ "panels": [
+  {
+   "config": {
+    "layout": "horizontal",
+    "links": [
+     {
+      "destination": "sentora-today",
+      "label": "Today",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-week",
+      "label": "Week",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-flows",
+      "label": "Flows",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-serverwall",
+      "label": "Server wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-backupwall",
+      "label": "Backup wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-netwall",
+      "label": "Network wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-secwall",
+      "label": "Security wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365wall",
+      "label": "Microsoft 365 wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-saleswall",
+      "label": "Sales wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-adwall",
+      "label": "AD wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vswall",
+      "label": "vSphere wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-overview",
+      "label": "Panel: Overview",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-attackers",
+      "label": "Attackers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-fortigate",
+      "label": "FortiGate: web",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vpn",
+      "label": "FortiGate: VPN",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-threats",
+      "label": "FortiGate: threats",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-blocked",
+      "label": "FortiGate: blocked",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wan",
+      "label": "Internet lines",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-webfilter",
+      "label": "Web filter",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-internet",
+      "label": "Internet use",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-veeam",
+      "label": "Veeam backups",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-coverage",
+      "label": "Backup coverage",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-ad",
+      "label": "Active Directory",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-winservers",
+      "label": "Windows servers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vsphere",
+      "label": "vSphere",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifiwall",
+      "label": "Wi-Fi wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifi",
+      "label": "Wi-Fi",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifihealth",
+      "label": "Wi-Fi health",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-switches",
+      "label": "Switches",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-macs",
+      "label": "Switch ports",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365",
+      "label": "Microsoft 365",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-shop",
+      "label": "Online store",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-funnel",
+      "label": "Store funnel",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     }
+    ]
+   },
+   "grid": {
+    "h": 2,
+    "w": 48,
+    "x": 0,
+    "y": 0
+   },
+   "type": "links"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "color": "#4FA3F7",
+       "type": "static"
+      },
+      "field": "source.mac",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "mac.uplink : false and @timestamp >= \"now-6h\"",
+     "language": "kql"
+    },
+    "title": "Devices on the switches now",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 0,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "color": "#4FA3F7",
+       "type": "static"
+      },
+      "field": "source.mac",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "mac.uplink : false and source.ip : * and @timestamp >= \"now-6h\"",
+     "language": "kql"
+    },
+    "title": "With an address known",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 8,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "color": "#4FA3F7",
+       "type": "static"
+      },
+      "field": "observer.ip",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "observer.ip : * and @timestamp >= \"now-6h\"",
+     "language": "kql"
+    },
+    "title": "Switches read",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 16,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 5
+        },
+        {
+         "color": "#EB5757",
+         "gte": 5
+        }
+       ],
+       "type": "dynamic"
+      },
+      "field": "source.mac",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "mac.new : true and mac.uplink : false and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "New devices, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 24,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 5
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 5,
+         "lt": 20
+        },
+        {
+         "color": "#EB5757",
+         "gte": 20
+        }
+       ],
+       "type": "dynamic"
+      },
+      "field": "source.mac",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"mac-moved\" and mac.uplink : false and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Moved, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 32,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "color": "#4FA3F7",
+       "type": "static"
+      },
+      "field": "observer.ingress.interface.id",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "mac.uplink : true and @timestamp >= \"now-6h\"",
+     "language": "kql"
+    },
+    "title": "Ports to other switches",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 40,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "field": "observer.name",
+      "label": "Switch",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "observer.ingress.interface.name",
+      "label": "Port",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "observer.ingress.interface.alias",
+      "label": "Port name",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "observer.ingress.vlan.id",
+      "label": "VLAN",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "source.ip",
+      "label": "Address",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "event.action",
+      "label": "Last",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     }
+    ],
+    "query": {
+     "expression": "mac.uplink : false",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "source.mac"
+      ],
+      "label": "Device (MAC)",
+      "limit": 500,
+      "operation": "terms",
+      "rank_by": {
+       "direction": "asc",
+       "type": "alphabetical"
+      }
+     }
+    ],
+    "title": "Where each device is (newest record; search a MAC or address above)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 15,
+    "w": 48,
+    "x": 0,
+    "y": 8
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "mac.new : true and mac.uplink : false",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "source.mac"
+      ],
+      "label": "Device (MAC)",
+      "limit": 30,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "observer.name"
+      ],
+      "label": "Device",
+      "limit": 3,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "observer.ingress.interface.name"
+      ],
+      "label": "Port",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "New devices (never seen before on any switch)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 23
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"mac-moved\" and mac.uplink : false",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "source.mac"
+      ],
+      "label": "Device (MAC)",
+      "limit": 30,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "observer.name"
+      ],
+      "label": "Device",
+      "limit": 3,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "observer.ingress.interface.name"
+      ],
+      "label": "Port",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Devices that moved",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 23
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "field": "source.mac",
+      "label": "Devices",
+      "operation": "unique_count"
+     }
+    ],
+    "query": {
+     "expression": "@timestamp >= \"now-6h\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "observer.name"
+      ],
+      "label": "Switch",
+      "limit": 20,
+      "operation": "terms",
+      "rank_by": {
+       "direction": "desc",
+       "metric_index": 0,
+       "type": "metric"
+      }
+     },
+     {
+      "fields": [
+       "observer.ingress.interface.name"
+      ],
+      "label": "Port",
+      "limit": 8,
+      "operation": "terms",
+      "rank_by": {
+       "direction": "desc",
+       "metric_index": 0,
+       "type": "metric"
+      }
+     }
+    ],
+    "title": "Busiest ports (devices on each)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 35
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "group_by": [
+     {
+      "fields": [
+       "observer.ingress.vlan.id"
+      ],
+      "label": "VLAN",
+      "limit": 12,
+      "operation": "terms"
+     }
+    ],
+    "metrics": [
+     {
+      "field": "source.mac",
+      "label": "Devices",
+      "operation": "unique_count"
+     }
+    ],
+    "query": {
+     "expression": "mac.uplink : false and @timestamp >= \"now-6h\"",
+     "language": "kql"
+    },
+    "styling": {
+     "donut_hole": "m"
+    },
+    "title": "Devices by VLAN",
+    "type": "pie"
+   },
+   "grid": {
+    "h": 12,
+    "w": 12,
+    "x": 24,
+    "y": 35
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-mactable",
+     "type": "data_view_reference"
+    },
+    "group_by": [
+     {
+      "fields": [
+       "mac.oui"
+      ],
+      "label": "Maker (first half)",
+      "limit": 12,
+      "operation": "terms"
+     }
+    ],
+    "metrics": [
+     {
+      "field": "source.mac",
+      "label": "Devices",
+      "operation": "unique_count"
+     }
+    ],
+    "query": {
+     "expression": "mac.uplink : false and @timestamp >= \"now-6h\"",
+     "language": "kql"
+    },
+    "styling": {
+     "donut_hole": "m"
+    },
+    "title": "Makers (first half of the MAC)",
+    "type": "pie"
+   },
+   "grid": {
+    "h": 12,
+    "w": 12,
+    "x": 36,
+    "y": 35
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "event.action"
+       ],
+       "label": "What",
+       "limit": 2,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-mactable",
+       "type": "data_view_reference"
+      },
+      "type": "bar_stacked",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "source.mac",
+        "label": "Devices",
+        "operation": "unique_count"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.action : (\"mac-new\" or \"mac-moved\") and mac.uplink : false",
+     "language": "kql"
+    },
+    "title": "New and moved devices over time",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 11,
+    "w": 48,
+    "x": 0,
+    "y": 47
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "content": "Read from the switches over SNMPv3, read only, every 15 minutes (sentora-elk-node mac-tables). On the node, sentora-elk-node mac AA:BB:CC:DD:EE:FF (or an address) tells which port a device is on and where it was before. Alerts: a device never seen before; leave out a maker's or a guest VLAN's with sentora-elk-node alerts set mac_skip 02-AA-BB vlan:30."
+   },
+   "grid": {
+    "h": 3,
+    "w": 48,
+    "x": 0,
+    "y": 58
+   },
+   "type": "markdown"
+  }
+ ],
+ "refresh_interval": {
+  "pause": false,
+  "value": 60000
+ },
+ "time_range": {
+  "from": "now-7d",
+  "to": "now"
+ },
+ "title": "Sentora: Switch ports"
+}
