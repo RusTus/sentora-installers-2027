@@ -356,9 +356,11 @@ sflow_service() {
 }
 
 apply() {
+    local rc=0
     publish
     pipelines
-    rsyslog_conf || return 1
+    # (rsyslog refusing its settings still lets the firewall and pipelines follow the list: a port switched off closes)
+    rsyslog_conf || rc=1
     # (not during the installer's --update: the node command is put in place after this step, and its firewall step
     # makes the rules with the new one; the older one read a FortiGate list as one address, "Bad source address")
     [ "${SENTORA_NO_FW:-}" = 1 ] || /usr/local/sbin/sentora-elk-node firewall > /dev/null || say "The firewall rules were not made again: sentora-elk-node firewall"
@@ -366,6 +368,7 @@ apply() {
     reader
     vsphere_service
     sflow_service
+    return $rc
 }
 
 case "${1:-sources}" in

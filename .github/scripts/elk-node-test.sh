@@ -591,7 +591,7 @@ n=$(waitcnt 'logs-webfilter*' '{"query":{"match_all":{}}}' 66)
 es 'https://127.0.0.1:9200/logs-webfilter.dns-default/_settings' | grep -q '"name":"sentora-webdns"' && es 'https://127.0.0.1:9200/logs-webfilter.flows-default/_settings' | grep -q '"name":"sentora-webflows"' \
     && es 'https://127.0.0.1:9200/_ilm/policy/sentora-webdns' | grep -q '"min_age":"14d"' && es 'https://127.0.0.1:9200/_ilm/policy/sentora-webflows' | grep -q '"min_age":"7d"' \
     && ok "lookups are kept 14 days, connections 7" || bad "web filter keeping times"
-[ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"message":"routing attempt"}}]}}}')" = 1 ] && [ "$(cnt 'logs-sentora-*' '{"query":{"match_phrase":{"message":"routing attempt"}}}')" = 0 ] \
+[ "$(cnt 'logs-webfilter*' '{"query":{"match_phrase":{"message":"routing attempt"}}}')" = 1 ] && [ "$(cnt 'logs-sentora-*' '{"query":{"match_phrase":{"message":"routing attempt"}}}')" = 0 ] \
     && ok "a line can not choose where it is stored" || bad "a web filter line went elsewhere"
 [ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"webfilter.dns.random":true}},{"term":{"webfilter.dns.base":"tunnel-test.example"}}]}}}')" = 40 ] \
     && [ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"webfilter.dns.random":true}}]}}}')" = 40 ] \
@@ -618,9 +618,9 @@ grep -q "Intrusion alert: ET MALWARE Test beacon (172.16.5.20)" "$OUT/wf-alerts.
     && grep -q "172.16.5.66 looked up 40 random names under tunnel-test.example" "$OUT/wf-alerts.txt" && grep -q "172.16.5.31 looked up 5 newly registered domains" "$OUT/wf-alerts.txt" \
     && ok "web filter alerts: a severity 1 intrusion alert with an own device, a DNS tunnel, newly registered domains" || bad "web filter alerts: $(grep -i -e intrusion -e "looked up" "$OUT/wf-alerts.txt" | head -5)"
 in_box 'sentora-elk-node sources' | grep -q "^webfilter  *on ($GW)   last: 20.*certificate until: " && ok "sentora-elk-node sources lists the web filter with its last event and certificate" || bad "sources has no webfilter line"
-in_box "sentora-elk-node webfilter off $GW" > /dev/null 2>&1; sleep 3
+in_box "sentora-elk-node webfilter off $GW" > "$OUT/wf-off.txt" 2>&1; sleep 3
 ! fw_has 6520 "$GW" && ! in_box 'test -e /etc/logstash/sources.d/webfilter.conf' && in_box 'sentora-elk-node sources' | grep -q '^webfilter  *off' \
-    && ok "webfilter off: the port closed, the pipeline gone" || bad "webfilter off left it open"
+    && ok "webfilter off: the port closed, the pipeline gone" || bad "webfilter off left it open: $(cat "$OUT/wf-off.txt"; in_box 'cat /etc/sentora-elk/rsyslog-check.txt; ls /etc/logstash/sources.d; ufw status 2> /dev/null | grep 6520; firewall-cmd --list-rich-rules 2> /dev/null | grep 6520; sentora-elk-node sources | grep webfilter' 2>&1 | head -20)"
 # VMware vCenter: Metricbeat on the node reads it (VMware's own simulator, vcsim, stands in: 4 hosts, 12 VMs, 2 datastores)
 docker rm -f elk-vcsim > /dev/null 2>&1
 docker run -d --name elk-vcsim vmware/vcsim:latest -l 0.0.0.0:443 -cluster 1 -host 3 -vm 6 -ds 2 > /dev/null
