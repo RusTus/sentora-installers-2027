@@ -25,7 +25,9 @@ FAILS=0
 say() { printf '\n=== %s  (%s)\n' "$1" "$(date '+%H:%M:%S')"; }
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; FAILS=$((FAILS + 1)); echo "::error::$1"; }
-in_box() { docker exec "$NAME" bash -c "$1"; }
+# (the whole output first, then in one write: with pipefail, "in_box X | grep -q Y" would otherwise fail whenever grep
+# found Y and stopped reading while X was still writing)
+in_box() { local o rc; o=$(docker exec "$NAME" bash -c "$1"); rc=$?; [ -z "$o" ] || printf '%s\n' "$o"; return $rc; }
 in_panel() { docker exec "$PNAME" bash -c "$1"; }
 pphp() { docker exec "$PNAME" php -r "chdir('/etc/sentora/panel'); require 'dryden/loader.inc.php'; require 'cnf/db.php'; require 'inc/dbc.inc.php'; require 'modules/log_forwarder/code/logforwarder.php'; require 'modules/log_forwarder/code/elk.php'; $1"; }
 es() { in_box "curl -sS --cacert /etc/sentora-elk/http_ca.crt -u elastic:\$(cat /etc/sentora-elk/elastic.pw) -H 'Content-Type: application/json' $*"; }
