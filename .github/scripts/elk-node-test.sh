@@ -677,7 +677,7 @@ in_box 'sentora-elk-node apikey create readonly 1' > "$OUT/apikey.txt" 2>&1
 AK=$(sed -n '2s/^ *//p' "$OUT/apikey.txt"); AKID=$(sed -n 's/.*revoke ID): *\([A-Za-z0-9_-]*\).*/\1/p' "$OUT/apikey.txt")
 AKC() { in_box "curl -s -o /dev/null -w %{http_code} --cacert /usr/local/share/sentora-elk/http_ca.crt -H 'Authorization: ApiKey $AK' -H 'Content-Type: application/json' $*"; }
 [ -n "$AK" ] && [ -n "$AKID" ] && [ "$(AKC "'https://127.0.0.1:9200/logs-*/_search?size=1'")" = 200 ] && ok "apikey create readonly: the key searches the logs" || bad "apikey create: $(cat "$OUT/apikey.txt")"
-[ "$(AKC "-X POST https://127.0.0.1:9200/logs-sentora-default/_doc -d '{\"a\":1}'")" = 403 ] && [ "$(AKC "-X PUT https://127.0.0.1:9200/_cluster/settings -d '{\"persistent\":{}}'")" = 403 ] \
+[ "$(AKC "-X POST https://127.0.0.1:9200/logs-sentora-default/_doc -d '{\"a\":1}'")" = 403 ] && [ "$(AKC "-X PUT https://127.0.0.1:9200/_cluster/settings -d '{\"persistent\":{\"cluster.routing.allocation.enable\":\"all\"}}'")" = 403 ] \
     && [ "$(AKC https://127.0.0.1:9200/_security/user)" = 403 ] && [ "$(AKC "'https://127.0.0.1:9200/sentora-shop/_search'")" = 403 ] \
     && ok "the key can not write, change settings, see users or read beyond logs-*" || bad "the read-only key can do more than search the logs"
 in_box 'sentora-elk-node apikey list' | grep -q "^$AKID .* works" && ok "apikey list shows it" || bad "apikey list: $(in_box 'sentora-elk-node apikey list')"
@@ -687,8 +687,9 @@ rm -f "$W/er" "$W/er.pub"; ssh-keygen -q -t ed25519 -N '' -C tester@runner -f "$
 in_box "sentora-elk-node elkread add-key '$(cat "$W/er.pub")'" > "$OUT/elkread.txt" 2>&1 && grep -q "elkread can log in" "$OUT/elkread.txt" && ok "elkread add-key: the account is made" || bad "elkread add-key: $(cat "$OUT/elkread.txt")"
 in_box 'getent shadow elkread | cut -d: -f2' | grep -q '^!' && in_box 'head -1 ~elkread/.ssh/authorized_keys' | grep -q '^restrict,pty ssh-ed25519 ' \
     && ok "elkread: no password login, its key restricted (no forwarding)" || bad "elkread: password or key options"
-in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node status' | grep -q '^elasticsearch' && in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node sources' | grep -q '^windows' \
-    && ok "elkread: sudo sentora-elk-node status and sources work" || bad "elkread can not run status/sources"
+in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node status' > "$OUT/elkread-status.txt" 2>&1; in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node sources' > "$OUT/elkread-sources.txt" 2>&1
+grep -q '^elasticsearch' "$OUT/elkread-status.txt" && grep -q '^windows' "$OUT/elkread-sources.txt" \
+    && ok "elkread: sudo sentora-elk-node status and sources work" || bad "elkread can not run status/sources: $(head -3 "$OUT/elkread-status.txt") / $(head -3 "$OUT/elkread-sources.txt")"
 ! in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node password' > /dev/null 2>&1 && ! in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node sflow off' > /dev/null 2>&1 \
     && ! in_box 'runuser -u elkread -- sudo -n /bin/bash -c id' > /dev/null 2>&1 && ! in_box 'runuser -u elkread -- sudo -n /usr/local/sbin/sentora-elk-node status x' > /dev/null 2>&1 \
     && ok "elkread: nothing else with sudo (password, sflow off, a shell, other arguments)" || bad "elkread can run more than the four commands"
