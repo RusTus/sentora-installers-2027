@@ -823,6 +823,113 @@ def mactable_read(cfg, say, force):
     return out
 
 
+# ---- 3CX (sentora-elk-node 3cx): what its data connector wrote into the node's PostgreSQL (database threecx) ----
+# The reader logs in through PostgreSQL's socket as itself (peer; may read, nothing else). Each table 3CX made is copied
+# into logs-3cx-default as it grows: rows from the newest one copied (by the table's time column) on, at most 20,000 a
+# table each run; the first run goes back 31 days. 3CX sends its rows in batches, so a row can arrive after newer ones
+# were copied: each run looks 2 hours further back, and once a day 8 days (a weekly transfer). A row goes in once (its
+# id is a hash of it), so what is read again is not copied again. Its columns go under
+# threecx.db.<table>.<column>; threecx.table names the table. Tables of 3CX's own staging (temptable) are left out.
+TCX_DB = "threecx"
+TCX_ROWS = 20000
+TCX_SKIP = re.compile(r"temptable", re.I)
+
+
+def tcx_sql(q):
+    """Lines of psql's answer (unaligned, tuples only); raises on an error."""
+    import subprocess
+    r = subprocess.run(["psql", "-X", "-A", "-t", "-q", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-d", TCX_DB, "-c", q],
+                       capture_output=True, text=True, timeout=300, env={"PATH": "/usr/bin:/bin", "PGCONNECT_TIMEOUT": "10"})
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or "psql failed").strip().splitlines()[-1][:200])
+    return [x for x in r.stdout.split("\n") if x]
+
+
+def tcx_ident(x):
+    return '"' + x.replace('"', '""') + '"'
+
+
+def tcx_time_col(cols):
+    """The column that says when a row happened: ended, then started, then any other time column."""
+    ts = [c for c, t in cols if t.startswith("timestamp") or t == "date"]
+    for pat in (r"end", r"start", r"answer", r"time|_at$|date|created"):
+        for c in ts:
+            if re.search(pat, c, re.I):
+                return c
+    return ts[0] if ts else None
+
+
+def tcx_when(v):
+    """A PostgreSQL time from row_to_json as UTC (3CX writes UTC; a time without a zone is taken as UTC)."""
+    try:
+        t = datetime.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=datetime.timezone.utc)
+    return t.astimezone(datetime.timezone.utc)
+
+
+def threecx(st, say=None):
+    if not os.path.exists(os.path.join(CONF, "3cx.on")):
+        return None
+    cols = {}
+    for line in tcx_sql("SELECT n.nspname, c.relname, a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+                        "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+                        "WHERE c.relkind IN ('r', 'p', 'v') AND a.attnum > 0 AND NOT a.attisdropped "
+                        "AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%' "
+                        "ORDER BY 1, 2, a.attnum"):
+        parts = line.split("\t")
+        if len(parts) == 4:
+            cols.setdefault((parts[0], parts[1]), []).append((parts[2], parts[3]))
+    marks = st.setdefault("threecx", {})
+    sweep = (now() - (tcx_when(st.get("threecx_sweep")) or now() - datetime.timedelta(days=2))) > datetime.timedelta(days=1)
+    back = datetime.timedelta(days=8 if sweep else 0, hours=0 if sweep else 2)
+    out, total = [], 0
+    for (sch, tab), cl in sorted(cols.items())[:200]:
+        if TCX_SKIP.search(tab):
+            continue
+        name = re.sub(r"[^A-Za-z0-9_]", "_", tab if sch == "public" else sch + "_" + tab)[:100]
+        tc = tcx_time_col(cl)
+        if not tc:
+            out.append("%s (no time column, not copied)" % name)
+            continue
+        key = "%s.%s" % (sch, tab)
+        mark = tcx_when(marks.get(key))
+        since = iso(mark - back) if mark else iso(now() - datetime.timedelta(days=31))
+        q = "SELECT row_to_json(t)::text FROM %s.%s t WHERE %s >= '%s' ORDER BY %s LIMIT %d" % (
+            tcx_ident(sch), tcx_ident(tab), tcx_ident(tc), since, tcx_ident(tc), TCX_ROWS)
+        docs, last = [], None
+        for line in tcx_sql(q):
+            if len(line) > 100000:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            t = tcx_when(row.get(tc))
+            if t is None:
+                continue
+            if last is None or t > last:
+                last = t
+            docs.append((hashlib.sha1((key + "|" + line).encode()).hexdigest(),
+                         {"@timestamp": t.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                          "event": {"module": "3cx", "dataset": "3cx." + name[:60], "kind": "event"},
+                          "observer": {"vendor": "3CX", "product": "Phone System"},
+                          "threecx": {"table": name, "db": {name: row}}}))
+        n = 0
+        for i in range(0, len(docs), 2000):
+            n += bulk(docs[i:i + 2000], "logs-3cx-default")
+        # (the mark only moves forward: a look back never sets it back)
+        if last is not None and (mark is None or last > mark):
+            marks[key] = last.isoformat()
+        total += n
+        out.append("%s %d new" % (name, n))
+    if sweep:
+        st["threecx_sweep"] = iso(now())
+    return "%d rows copied (%s)" % (total, ", ".join(out)[:600] or "no tables yet: 3CX has not sent anything")
+
+
 def run(say=None):
     cfg = load(os.path.join(CONF, "m365.json"), {})
     st = load(os.path.join(STATE, "state.json"), {})
@@ -859,6 +966,12 @@ def run(say=None):
             out[k] = "the controller said %d %s" % (e.code, {401: "the user or password is not right", 403: "that user may not read this"}.get(e.code, ""))
         except Exception as e:
             out[k] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
+    try:
+        x = threecx(st, say)
+        if x is not None:
+            out["3cx"] = x
+    except Exception as e:
+        out["3cx"] = "failed: %s" % str(e.args[0] if len(e.args) == 1 else e)[:200]
     try:
         m = mactable(say, force=bool(say))
         if m:

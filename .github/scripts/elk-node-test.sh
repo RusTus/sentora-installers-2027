@@ -623,6 +623,56 @@ in_box 'sentora-elk-node sources' | grep -q "^webfilter  *on ($GW)   last: 20.*c
 in_box "sentora-elk-node webfilter off $GW" > "$OUT/wf-off.txt" 2>&1; sleep 3
 ! fw_has 6520 "$GW" && ! in_box 'test -e /etc/logstash/sources.d/webfilter.conf' && in_box 'sentora-elk-node sources' | grep -q '^webfilter  *off' \
     && ok "webfilter off: the port closed, the pipeline gone" || bad "webfilter off left it open: $(cat "$OUT/wf-off.txt"; in_box 'cat /etc/sentora-elk/rsyslog-check.txt; ls /etc/logstash/sources.d; ufw status 2> /dev/null | grep 6520; firewall-cmd --list-rich-rules 2> /dev/null | grep 6520; sentora-elk-node sources | grep webfilter' 2>&1 | head -20)"
+# 3CX (sentora-elk-node 3cx): the runner plays the 3CX server. Its data connector's part: a PostgreSQL client over TLS,
+# checking the node's certificate, makes tables and writes rows as 3CX does; the reader copies them. Its Remote Syslog
+# part: lines over TLS on 6521. Plain connections, other users and other databases are refused.
+say "3CX: its database on the node, and its syslog"
+in_box "sentora-elk-node 3cx $GW" > "$OUT/3cx-on.txt" 2>&1
+TPW=$(sed -n 's/.*Password (shown only now): \([A-Za-z0-9]*\).*/\1/p' "$OUT/3cx-on.txt")
+[ "${#TPW}" = 28 ] && grep -q "Database name: threecx" "$OUT/3cx-on.txt" && grep -q "Port: 6521   Transport Protocol: TLS" "$OUT/3cx-on.txt" \
+    && ok "sentora-elk-node 3cx: PostgreSQL set up, with 3CX's steps and its password shown once" || bad "3cx on: $(tail -15 "$OUT/3cx-on.txt"; in_box 'tail -5 /etc/sentora-elk/postgresql-install.log' 2>&1)"
+fw_has 5432 "$GW" && fw_has 6521 "$GW" && ok "the firewall lets only the 3CX server reach 5432 and 6521" || bad "no 5432/6521 rules for $GW"
+tcx_psql() { # sslmode user database sql
+    docker run --rm --network host -v "$W/node-ca.crt:/ca.crt:ro" -e PGPASSWORD="$TPW" -e PGCONNECT_TIMEOUT=10 docker.io/library/postgres:17-alpine \
+        psql "host=$IP port=5432 sslmode=$1 sslrootcert=/ca.crt user=$2 dbname=$3" -X -A -t -q -v ON_ERROR_STOP=1 -c "$4" 2>&1
+}
+tcx_psql verify-full threecx threecx "CREATE TABLE cdroutput (cdr_id uuid, cdr_started_at timestamptz, cdr_answered_at timestamptz, cdr_ended_at timestamptz, source_dn_number text, destination_dn_number text, termination_reason text);
+  INSERT INTO cdroutput VALUES (gen_random_uuid(), now() - interval '9 min', now() - interval '8 min', now() - interval '5 min', '101', '+15550100', 'dst_participant_terminated'),
+    (gen_random_uuid(), now() - interval '7 min', NULL, now() - interval '6 min', '102', '103', 'cancelled'),
+    (gen_random_uuid(), now() - interval '40 days', NULL, now() - interval '40 days', '104', '105', 'cancelled');
+  CREATE TABLE cl_quality (call_id text, time_end timestamp, a_mos real, a_jitter real, a_loss real);
+  INSERT INTO cl_quality VALUES ('a1', now() at time zone 'utc', 3.1, 41, 2.5);
+  CREATE TABLE public_temptable_pbx_recording_participant (a int); SELECT 'made'" > "$OUT/3cx-psql.txt"
+grep -qx made "$OUT/3cx-psql.txt" && ok "3CX's side: logs in over TLS (the node's certificate checked by its address) and makes its tables" || bad "3CX's login: $(cat "$OUT/3cx-psql.txt")"
+tcx_psql disable threecx threecx "SELECT 1" > "$OUT/3cx-plain.txt"; tcx_psql verify-full threecx postgres "SELECT 1" > "$OUT/3cx-otherdb.txt"; tcx_psql verify-full postgres threecx "SELECT 1" > "$OUT/3cx-pguser.txt"
+grep -q "rejects connection" "$OUT/3cx-plain.txt" && grep -q "rejects connection" "$OUT/3cx-otherdb.txt" && grep -q "rejects connection" "$OUT/3cx-pguser.txt" \
+    && ok "refused: without TLS, another database, the postgres user" || bad "PostgreSQL let in: $(cat "$OUT/3cx-plain.txt" "$OUT/3cx-otherdb.txt" "$OUT/3cx-pguser.txt" | head -3)"
+in_box 'sentora-elk-node 3cx tables' > "$OUT/3cx-tables.txt" 2>&1
+grep -q "^public.cdroutput .*cdr_ended_at timestamp with time zone" "$OUT/3cx-tables.txt" && ok "sentora-elk-node 3cx tables lists what 3CX made" || bad "3cx tables: $(cat "$OUT/3cx-tables.txt")"
+in_box 'runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check' > "$OUT/3cx-read.txt" 2>&1
+n=$(waitcnt 'logs-3cx-*' '{"query":{"bool":{"must_not":{"term":{"event.dataset":"3cx.syslog"}}}}}' 3)
+grep -q "^3cx .*3 rows copied (cdroutput 2 new, cl_quality 1 new)" "$OUT/3cx-read.txt" && [ "$n" = 3 ] \
+    && [ "$(cnt 'logs-3cx-*' '{"query":{"bool":{"filter":[{"term":{"event.dataset":"3cx.cdroutput"}},{"term":{"threecx.db.cdroutput.source_dn_number":"101"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-3cx-*' '{"query":{"bool":{"filter":[{"term":{"event.dataset":"3cx.cl_quality"}},{"range":{"threecx.db.cl_quality.a_mos":{"gt":3,"lt":3.2}}}]}}}')" = 1 ] \
+    && ok "the reader copies the calls and their audio quality (the last 31 days; 3CX's staging tables left out)" || bad "3cx reader: $n rows; $(cat "$OUT/3cx-read.txt")"
+in_box 'runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check' > "$OUT/3cx-read2.txt" 2>&1
+grep -q "^3cx .*0 rows copied" "$OUT/3cx-read2.txt" && ok "a second read copies nothing twice" || bad "3cx second read: $(grep ^3cx "$OUT/3cx-read2.txt")"
+for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6521 "' && break; sleep 3; done
+{ printf '%s\n' "<12>1 $(date -u +%Y-%m-%dT%H:%M:%SZ) pbx 3CXPhoneSystem - ALERT [a@1 code=\"12\" trunk=\"10000\"] Trunk 10000 lost its registration" \
+    "<14>1 $(date -u +%Y-%m-%dT%H:%M:%SZ) pbx 3CXPhoneSystem - AUDIT - Audit: extension 205 changed by user: admin@example.test"; sleep 3; } \
+    | timeout 20 openssl s_client -connect "$IP:6521" -CAfile "$W/node-ca.crt" -verify_return_error -quiet > "$OUT/3cx-syslog.txt" 2>&1
+n=$(waitcnt 'logs-3cx-*' '{"query":{"term":{"event.dataset":"3cx.syslog"}}}' 2)
+[ "$n" = 2 ] && [ "$(cnt 'logs-3cx-*' '{"query":{"bool":{"filter":[{"term":{"threecx.kind":"alert"}},{"term":{"threecx.about":"trunk"}},{"term":{"event.kind":"alert"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-3cx-*' '{"query":{"bool":{"filter":[{"term":{"threecx.kind":"audit"}},{"term":{"user.name":"admin@example.test"}}]}}}')" = 1 ] \
+    && ok "3CX's syslog over TLS on 6521: an alert about a trunk and an audit line with who did it" || bad "3cx syslog: $n lines ($(cat "$OUT/3cx-syslog.txt" | head -3))"
+in_box 'sentora-elk-node sources' | grep -q "^3cx  *on ($GW)   syslog last: 20.*newest call data: 20" && ok "sentora-elk-node sources lists 3CX" || bad "sources has no 3cx line"
+in_box "sentora-elk-node 3cx $GW" > "$OUT/3cx-again.txt" 2>&1
+grep -q "Password: as before" "$OUT/3cx-again.txt" && grep -qx 3 <(tcx_psql verify-full threecx threecx "SELECT count(*) FROM cdroutput") \
+    && ok "run again: the password and 3CX's rows stay" || bad "3cx again: $(tail -5 "$OUT/3cx-again.txt")"
+in_box 'sentora-elk-node 3cx off' > "$OUT/3cx-off.txt" 2>&1; sleep 3
+! fw_has 5432 "$GW" && ! fw_has 6521 "$GW" && ! in_box 'test -e /etc/logstash/sources.d/threecx.conf || test -e /etc/sentora-elk-reader/3cx.on' \
+    && ! in_box 'systemctl is-active postgresql' | grep -qx active && in_box 'sentora-elk-node sources' | grep -q '^3cx  *off' \
+    && ok "3cx off: the ports closed, PostgreSQL stopped, the pipeline gone" || bad "3cx off: $(cat "$OUT/3cx-off.txt"; in_box 'ls /etc/logstash/sources.d; systemctl is-active postgresql' 2>&1)"
 # VMware vCenter: Metricbeat on the node reads it (VMware's own simulator, vcsim, stands in: 4 hosts, 12 VMs, 2 datastores)
 docker rm -f elk-vcsim > /dev/null 2>&1
 docker run -d --name elk-vcsim vmware/vcsim:latest -l 0.0.0.0:443 -cluster 1 -host 3 -vm 6 -ds 2 > /dev/null

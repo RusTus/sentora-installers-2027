@@ -43,6 +43,9 @@
 #                                        over SNMPv3 (read only), every 15 minutes: which device is on which port and VLAN;
 #                                        mac-tables add|remove SWITCH..., mac-tables off, mac-tables (what is read)
 #   sentora-elk-node mac MAC|ADDRESS     which switch port a device is on now, and where it was before
+#   sentora-elk-node 3cx ADDRESS         the 3CX phone system: its data connector (call history, audio quality) into this
+#                                        node's PostgreSQL (TLS, its own user, from ADDRESS only) and its Remote Syslog over
+#                                        TLS on 6521; 3cx tables (what it made there), 3cx password, 3cx off
 #   sentora-elk-node SOURCE off          stop taking it (what came in stays until the keeping time ends)
 #   sentora-elk-node sources             what is on, and when each last sent something
 #
@@ -56,6 +59,7 @@ C=/etc/sentora-elk
 SRC=$C/sources
 RS=/etc/rsyslog.d/sentora-sources
 LIB=/usr/local/lib/sentora-elk
+TCX_DB=threecx
 [ "$(id -u)" -eq 0 ] || { echo "Run this as root."; exit 1; }
 mkdir -p "$SRC"; chmod 700 "$SRC"
 
@@ -132,6 +136,13 @@ pipelines() {
         else
             rm -f /etc/logstash/sources.d/webfilter.conf
         fi
+        if [ -s "$SRC/3cx" ] && [ -f "$C/files/threecx.conf" ]; then
+            install -m 640 -o root -g logstash "$C/files/threecx.conf" /etc/logstash/sources.d/threecx.conf
+            echo "- pipeline.id: threecx"
+            echo "  path.config: \"/etc/logstash/sources.d/threecx.conf\""
+        else
+            rm -f /etc/logstash/sources.d/threecx.conf
+        fi
         for s in fortigate veeam vsphere aruba sflow; do
             if [ -s "$SRC/$s" ] && [ -f "$C/files/$s.conf" ]; then
                 install -m 640 -o root -g logstash "$C/files/$s.conf" "/etc/logstash/sources.d/$s.conf"
@@ -179,7 +190,7 @@ webfilter_certs() {
 # rsyslog: TLS inputs for the syslog sources that are on (and nothing when none is)
 rsyslog_conf() {
     local f=/etc/rsyslog.d/40-sentora-sources.conf any=0 s
-    for s in fortigate veeam aruba; do [ -s "$SRC/$s" ] && any=1; done
+    for s in fortigate veeam aruba 3cx; do [ -s "$SRC/$s" ] && any=1; done
     if [ "$any" = 0 ]; then
         [ -f "$f" ] && { rm -f "$f"; systemctl restart rsyslog > /dev/null 2>&1; }
         return 0
@@ -241,6 +252,19 @@ rsyslog_conf() {
             echo '    stop'
             echo '}'
         fi
+        if [ -s "$SRC/3cx" ]; then
+            # (3CX shows no certificate of its own: its address only, here and in the firewall; it checks the node's)
+            echo "input(type=\"imtcp\" port=\"6521\" name=\"threecx\" ruleset=\"sentora_threecx\" MaxSessions=\"20\""
+            echo "      StreamDriver.Name=\"gtls\" StreamDriver.Mode=\"1\" StreamDriver.AuthMode=\"anon\""
+            echo "      StreamDriver.CAFile=\"$RS/ca.crt\" StreamDriver.CertFile=\"$RS/web.crt\" StreamDriver.KeyFile=\"$RS/web.key\")"
+            echo "ruleset(name=\"sentora_threecx\") {"
+            echo "    if \$fromhost-ip == \"$(cat "$SRC/3cx")\" then {"
+            echo '        action(type="omfwd" target="127.0.0.1" port="5521" protocol="tcp" template="sentora_src_json"'
+            echo '               queue.type="LinkedList" queue.filename="sentora_threecx" queue.maxDiskSpace="1g" queue.saveOnShutdown="on" action.resumeRetryCount="-1")'
+            echo '    }'
+            echo '    stop'
+            echo '}'
+        fi
         if [ -n "$atls" ] || [ -n "$audp" ]; then
             # Aruba: the controller and the switches show no certificate of their own; their addresses only, here and in
             # the firewall (the node shows the certificate with its addresses, as for Veeam: they check it against the node's CA)
@@ -284,11 +308,90 @@ rsyslog_conf() {
 
 # the reader (Microsoft 365): on while it has something to read
 reader() {
-    if [ -s "$SRC/m365" ] || [ -s "$SRC/veeam-api" ] || [ -s "$SRC/aruba-api" ] || [ -s "$SRC/mactable" ]; then
+    if [ -s "$SRC/m365" ] || [ -s "$SRC/veeam-api" ] || [ -s "$SRC/aruba-api" ] || [ -s "$SRC/mactable" ] || [ -s "$SRC/3cx" ]; then
         systemctl enable sentora-elk-reader > /dev/null 2>&1; systemctl restart sentora-elk-reader
     else
         systemctl disable --now sentora-elk-reader > /dev/null 2>&1
     fi
+}
+
+# 3CX's data connector writes into the node's own PostgreSQL (sentora-elk-node 3cx): database threecx, its user threecx
+# (password, over TLS only, from the 3CX server's address only), the reader through the socket as itself (read only).
+# Installed and started only while 3CX is on; the system's own PostgreSQL package and service.
+pg() { ( cd / && runuser -u postgres -- psql -X -A -t -q -v ON_ERROR_STOP=1 "$@" ); }
+pg_setup() {
+    local a=$1 fresh=0 d hba tls n
+    if { [ "$FAMILY" = deb ] && ! pkg_has postgresql; } || { [ "$FAMILY" != deb ] && ! pkg_has postgresql-server; }; then
+        say "Installing PostgreSQL..."
+        if [ "$FAMILY" = deb ]; then pkg_add postgresql > $C/postgresql-install.log 2>&1; else pkg_add postgresql-server > $C/postgresql-install.log 2>&1; fi \
+            || { say "Could not install PostgreSQL (see $C/postgresql-install.log)."; return 1; }
+    fi
+    # (the RPM systems make the database folder only when asked)
+    if [ "$FAMILY" != deb ] && [ ! -s /var/lib/pgsql/data/PG_VERSION ]; then
+        postgresql-setup --initdb > $C/postgresql-install.log 2>&1 || { say "PostgreSQL could not make its folder (see $C/postgresql-install.log)."; return 1; }
+    fi
+    systemctl enable postgresql > /dev/null 2>&1; systemctl start postgresql
+    for _ in $(seq 1 30); do pg -c 'SELECT 1' > /dev/null 2>&1 && break; sleep 1; done
+    pg -c 'SELECT 1' > /dev/null 2>&1 || { say "PostgreSQL did not start (journalctl -u postgresql)."; return 1; }
+    d=$(pg -c 'SHOW data_directory'); hba=$(pg -c 'SHOW hba_file')
+    [ -d "$d" ] && [ -f "$hba" ] || { say "PostgreSQL's folders were not found."; return 1; }
+    # its certificate: the one with this node's addresses (signed by the node's authority, which the 3CX server trusts)
+    tls=$d/sentora-tls; install -d -m 700 -o postgres -g postgres "$tls"
+    cat $C/web.crt $C/ca.crt > "$tls/server.crt.new"; install -m 600 -o postgres -g postgres "$tls/server.crt.new" "$tls/server.crt"; rm -f "$tls/server.crt.new"
+    install -m 600 -o postgres -g postgres $C/web.key "$tls/server.key"
+    command -v restorecon > /dev/null && restorecon -R "$tls" 2> /dev/null
+    # who may come in: these lines first (the first line that fits decides); everything else as the system had it,
+    # which lets no other address in
+    {
+        echo "# sentora-elk-node 3cx: begin (made anew by that command)"
+        echo "local   $TCX_DB   sentora-elk-reader   peer"
+        echo "hostssl $TCX_DB   threecx   $a/$([[ "$a" == *:* ]] && echo 128 || echo 32)   scram-sha-256"
+        echo "local   all   sentora-elk-reader,threecx   reject"
+        echo "host    all   sentora-elk-reader,threecx   all   reject"
+        echo "host    all   all   0.0.0.0/0   reject"
+        echo "host    all   all   ::/0   reject"
+        echo "# sentora-elk-node 3cx: end"
+        sed '/^# sentora-elk-node 3cx: begin/,/^# sentora-elk-node 3cx: end/d' "$hba"
+    } > "$hba.new"
+    chown postgres:postgres "$hba.new"; chmod 640 "$hba.new"; mv "$hba.new" "$hba"
+    command -v restorecon > /dev/null && restorecon "$hba" 2> /dev/null
+    pg <<'SQL' > /dev/null || { say "PostgreSQL refused the settings."; return 1; }
+ALTER SYSTEM SET listen_addresses = '*';
+ALTER SYSTEM SET ssl = on;
+ALTER SYSTEM SET ssl_cert_file = 'sentora-tls/server.crt';
+ALTER SYSTEM SET ssl_key_file = 'sentora-tls/server.key';
+ALTER SYSTEM SET ssl_min_protocol_version = 'TLSv1.2';
+ALTER SYSTEM SET password_encryption = 'scram-sha-256';
+SQL
+    if [ "$(pg -c "SELECT 1 FROM pg_roles WHERE rolname = 'threecx'")" != 1 ]; then
+        pg -c 'CREATE ROLE threecx LOGIN' > /dev/null || return 1; fresh=1
+    fi
+    # (3cx off locked it; its password stays, so the data connector goes on as it was set up)
+    pg -c 'ALTER ROLE threecx LOGIN' > /dev/null || return 1
+    [ "$(pg -c "SELECT 1 FROM pg_roles WHERE rolname = 'sentora-elk-reader'")" = 1 ] || pg -c 'CREATE ROLE "sentora-elk-reader" LOGIN' > /dev/null || return 1
+    pg -c 'GRANT pg_read_all_data TO "sentora-elk-reader"' > /dev/null 2>&1
+    [ "$(pg -c "SELECT 1 FROM pg_database WHERE datname = '$TCX_DB'")" = 1 ] || pg -c "CREATE DATABASE $TCX_DB OWNER threecx" > /dev/null || return 1
+    pg <<SQL > /dev/null
+REVOKE ALL ON DATABASE $TCX_DB FROM PUBLIC;
+GRANT CONNECT ON DATABASE $TCX_DB TO "sentora-elk-reader";
+SQL
+    systemctl restart postgresql
+    for _ in $(seq 1 30); do pg -c 'SELECT 1' > /dev/null 2>&1 && break; sleep 1; done
+    [ "$(pg -c 'SHOW ssl')" = on ] || { say "PostgreSQL did not switch TLS on (journalctl -u postgresql)."; return 1; }
+    # (a new user gets its password now; it is shown once)
+    [ "$fresh" = 1 ] && pg_password
+    return 0
+}
+pg_password() {
+    TCX_PW=$(openssl rand -base64 33 | tr -dc 'A-Za-z0-9' | cut -c1-28)
+    printf "ALTER ROLE threecx PASSWORD '%s';\n" "$TCX_PW" | pg > /dev/null || { say "PostgreSQL refused the password."; return 1; }
+}
+pg_off() {
+    command -v psql > /dev/null || return 0
+    local hba; hba=$(pg -c 'SHOW hba_file' 2> /dev/null)
+    if [ -f "$hba" ]; then sed -i '/^# sentora-elk-node 3cx: begin/,/^# sentora-elk-node 3cx: end/d' "$hba"; fi
+    pg -c 'ALTER ROLE threecx NOLOGIN' > /dev/null 2>&1
+    systemctl disable --now postgresql > /dev/null 2>&1
 }
 
 # vCenter's reader: Metricbeat as its own service and user, trusting only vCenter's certificate (SSL_CERT_FILE)
@@ -327,7 +430,7 @@ UNIT_EOF
 # which sources are on, for the alerts service (the panel shows it): on or off only, no addresses
 publish() {
     local s out='{'
-    for s in fortigate veeam m365 windows winserver vsphere aruba sflow webfilter mactable; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
+    for s in fortigate veeam m365 windows winserver vsphere aruba sflow webfilter mactable 3cx; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
     out="${out%, }}"
     [ -d /etc/sentora-elk-alerts ] && { printf '%s\n' "$out" > /etc/sentora-elk-alerts/sources.json; chown root:sentora-elk-alerts /etc/sentora-elk-alerts/sources.json; chmod 640 /etc/sentora-elk-alerts/sources.json; }
 }
@@ -1000,6 +1103,55 @@ for mac in sorted(set((x.get("source") or {}).get("mac") or "?" for x in hits)):
         print("  before: %s   (%s)" % (w, t))
     print("  first recorded: %s" % first)
 ' "$q" ;;
+    3cx)
+        # the 3CX phone system: its data connector (call history and audio quality) into this node's PostgreSQL, and its
+        # Remote Syslog (alerts, audit log) over TLS on 6521; both from its address only
+        a=${2:-}; me=$(hostname -I 2> /dev/null | awk '{print $1}')
+        case "$a" in
+            off)
+                rm -f "$SRC/3cx" /etc/sentora-elk-reader/3cx.on; pg_off; apply
+                say "3CX is no longer taken (its database stays on this node, closed; what was copied stays until the keeping time ends)."; exit 0 ;;
+            tables)
+                [ -s "$SRC/3cx" ] || { say "3CX is not on: sentora-elk-node 3cx ADDRESS"; exit 2; }
+                n=$(pg -d "$TCX_DB" -c "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')")
+                [ "${n:-0}" -gt 0 ] || { say "No tables yet: 3CX has not sent anything (in 3CX: Integrations > Data Connectors > Transfer Data Now)."; exit 0; }
+                pg -d "$TCX_DB" -F ' ' -c "SELECT n.nspname || '.' || c.relname, CASE WHEN c.reltuples < 0 THEN '(rows not counted yet):' ELSE '(about ' || c.reltuples::bigint || ' rows):' END, string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod), ', ' ORDER BY a.attnum)
+                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                    WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_%'
+                    GROUP BY n.nspname, c.relname, c.reltuples ORDER BY 1"
+                exit 0 ;;
+            password)
+                [ -s "$SRC/3cx" ] || { say "3CX is not on: sentora-elk-node 3cx ADDRESS"; exit 2; }
+                pg_password || exit 1
+                say "The database user threecx has a new password (shown only now): $TCX_PW"
+                say "In 3CX: Integrations > Data Connectors > Password: put it there, Save, then TEST."; exit 0 ;;
+        esac
+        ip_ok "$a" || { say "sentora-elk-node 3cx ADDRESS   (the 3CX server's address as this node sees it; also: 3cx tables | password | off)"; exit 2; }
+        old=$(cat "$SRC/3cx" 2> /dev/null)
+        echo "$a" > "$SRC/3cx"; chmod 600 "$SRC/3cx"
+        TCX_PW=''
+        pg_setup "$a" || { [ -n "$old" ] && echo "$old" > "$SRC/3cx" || rm -f "$SRC/3cx"; exit 1; }
+        install -m 640 -o root -g sentora-elk-reader /dev/null /etc/sentora-elk-reader/3cx.on
+        install -m 644 $C/ca.crt /root/sentora-elk-ca.crt
+        apply || exit 1
+        say "The node takes the 3CX server $a: its data connector into this node's database (PostgreSQL, port 5432, TLS)"
+        say "and its Remote Syslog on port 6521 (TLS). Both from that address only."
+        say ""
+        say "1. So the 3CX server trusts this node: copy /root/sentora-elk-ca.crt from this node to it and import it"
+        say "   (Windows: double-click it > Install Certificate > Local Machine > Trusted Root Certification Authorities;"
+        say "   3CX on Linux: as root, cp sentora-elk-ca.crt /usr/local/share/ca-certificates/ && update-ca-certificates)."
+        say "2. In 3CX: Integrations > Data Connectors:"
+        say "   Select Database: PostgreSQL   Host: $me   Enable SSL Certificate Validation: ticked   Port: 5432"
+        say "   Database name: $TCX_DB   Username: threecx"
+        if [ -n "$TCX_PW" ]; then say "   Password (shown only now): $TCX_PW"
+        else say "   Password: as before (a new one: sentora-elk-node 3cx password)"; fi
+        say "   Data types: Call History (CDR) and Call Audio Metrics (System Metrics too, if you like)"
+        say "   Frequency: Minutes, every 5   Delete transferred data from 3CX: NOT ticked"
+        say "   Save, TEST, then Transfer Data Now."
+        say "3. In 3CX: Integrations > Remote Syslog: Custom Syslog Server   Address: $me   Port: 6521   Transport Protocol: TLS"
+        say "   Data to Export: System Alerts, 3CX Alerts, Audit Logs. Save, then Test."
+        say ""
+        say "Then: sentora-elk-node 3cx tables   (what 3CX made in the database)   and   sentora-elk-node sources" ;;
     sources)
         if [ -s "$SRC/fortigate" ]; then
             while read -r d _; do
@@ -1058,6 +1210,11 @@ for mac in sorted(set((x.get("source") or {}).get("mac") or "?" for x in hits)):
         if [ -s "$SRC/sflow" ]; then
             while read -r a _; do [ -n "$a" ] && printf '%-10s on (%s)   last sample: %s\n' "sflow" "$a" "$(sflow_last "$a")"; done < "$SRC/sflow"
         else printf '%-10s off\n' "sflow"; fi
+        if [ -s "$SRC/3cx" ]; then
+            last=$(es "https://127.0.0.1:9200/logs-3cx-*/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" -d '{"query":{"term":{"event.dataset":"3cx.syslog"}}}' 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
+            lc=$(es "https://127.0.0.1:9200/logs-3cx-*/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" -d '{"query":{"bool":{"must_not":{"term":{"event.dataset":"3cx.syslog"}}}}}' 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
+            printf '%-10s on (%s)   syslog last: %s   newest call data: %s\n' "3cx" "$(cat "$SRC/3cx")" "${last:-nothing yet}" "${lc:-nothing yet}"
+        else printf '%-10s off\n' "3cx"; fi
         if [ -s "$SRC/mactable" ]; then
             last=$(es "https://127.0.0.1:9200/logs-mactable-*/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
             printf '%-10s on (%s switch(es))   read every 15 minutes, last change: %s\n' "mac-tables" "$(grep -c . "$SRC/mactable")" "${last:-nothing yet}"

@@ -1,0 +1,104 @@
+{
+  "index_patterns": [
+    "logs-3cx-*"
+  ],
+  "data_stream": {},
+  "priority": 250,
+  "composed_of": [
+    "logs@mappings",
+    "logs@settings",
+    "ecs@mappings"
+  ],
+  "_meta": {
+    "description": "Sentora Elk node: the 3CX phone system: its syslog, and the tables its data connector writes into the node's PostgreSQL (sentora-elk-node 3cx)"
+  },
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "sentora-logs",
+      "index.number_of_replicas": 0,
+      "index.default_pipeline": "logs@default-pipeline",
+      "index.mapping.total_fields.limit": 3000
+    },
+    "mappings": {
+      "dynamic_templates": [
+        {
+          "threecx_ids": {
+            "path_match": "threecx.db.*",
+            "match": "*id",
+            "mapping": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        {
+          "threecx_numbers": {
+            "path_match": "threecx.db.*",
+            "match_mapping_type": "long",
+            "mapping": {
+              "type": "double"
+            }
+          }
+        },
+        {
+          "threecx_decimals": {
+            "path_match": "threecx.db.*",
+            "match_mapping_type": "double",
+            "mapping": {
+              "type": "double"
+            }
+          }
+        },
+        {
+          "threecx_flags": {
+            "path_match": "threecx.db.*",
+            "match_mapping_type": "boolean",
+            "mapping": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "threecx_text": {
+            "path_match": "threecx.db.*",
+            "match_mapping_type": "string",
+            "mapping": {
+              "type": "keyword",
+              "ignore_above": 1024
+            }
+          }
+        }
+      ],
+      "properties": {
+        "threecx": {
+          "properties": {
+            "kind": {
+              "type": "keyword",
+              "ignore_above": 32
+            },
+            "about": {
+              "type": "keyword",
+              "ignore_above": 32
+            },
+            "msgid": {
+              "type": "keyword",
+              "ignore_above": 64
+            },
+            "table": {
+              "type": "keyword",
+              "ignore_above": 128
+            },
+            "sd": {
+              "type": "flattened",
+              "ignore_above": 1024
+            },
+            "db": {
+              "type": "object",
+              "dynamic": true
+            }
+          }
+        }
+      }
+    }
+  }
+}
