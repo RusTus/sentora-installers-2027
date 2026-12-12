@@ -93,6 +93,24 @@
                   "type": "match_only_text"
                 }
               }
+            },
+            "app": {
+              "type": "keyword"
+            },
+            "app_version": {
+              "type": "keyword"
+            },
+            "module": {
+              "type": "keyword"
+            },
+            "exception": {
+              "type": "keyword"
+            },
+            "bugcheck": {
+              "type": "keyword"
+            },
+            "times": {
+              "type": "long"
             }
           }
         },

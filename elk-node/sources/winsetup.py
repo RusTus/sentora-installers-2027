@@ -1,6 +1,7 @@
 """Sentora Elk node: the setup script (PowerShell) for one domain controller's Winlogbeat.
 
 winsetup.py NODE-ADDRESS DC-ADDRESS NODE-CA.crt DC.crt DC.key > sentora-dc-ADDRESS.ps1
+winsetup.py NODE-ADDRESS SERVER-ADDRESS NODE-CA.crt SERVER.crt SERVER.key server > sentora-srv-ADDRESS.ps1   (a member server)
 
 The script finds winlogbeat.exe (C:\\winlogbeat, or -Folder), writes the certificates (the key readable by SYSTEM and
 Administrators only) and winlogbeat.yml for this node, installs and starts the Winlogbeat service, tests the connection
@@ -9,6 +10,7 @@ and shows which of the audit settings the dashboards need are off. Written by Ru
 import ipaddress, sys
 
 node, dc, ca_f, crt_f, key_f = sys.argv[1:6]
+SERVER = len(sys.argv) > 6 and sys.argv[6] == "server"
 ipaddress.ip_address(node), ipaddress.ip_address(dc)
 ca, crt, key = (open(f).read().strip() for f in (ca_f, crt_f, key_f))
 for pem in (ca, crt, key):
@@ -108,9 +110,84 @@ logging.files:
   keepfiles: 7
 """ % {"dc": dc, "node": node, "ids": IDS, "peruser": PERUSER}
 
-PS = r"""# Sentora Elk node: set up Winlogbeat on this domain controller (%(dc)s) to send its security events to %(node)s.
-# Run as an administrator:  powershell -ExecutionPolicy Bypass -File .\sentora-dc-%(dc)s.ps1 [-Folder 'C:\winlogbeat']
-# It holds this domain controller's private key: delete this file once it ran.
+# A member server (sentora-elk-node windows-server): logons (at the keyboard, network, remote desktop) and failed ones,
+# processes, services installed, PowerShell; services that crash or hang, unexpected restarts and blue screens, programs
+# that crash or hang. Network logons (type 3) are every file share access: on a file server the biggest part by far.
+YML_SERVER = r"""# Sentora Elk node: Winlogbeat on this server (%(dc)s), sending to the Elk node %(node)s.
+# Made by sentora-elk-node windows-server %(dc)s; run that again (and its new script) to change it.
+winlogbeat.event_logs:
+  - name: Security
+    ignore_older: 72h
+    event_id: 4624, 4625, 4688, 4697
+    processors:
+      - drop_event:
+          when:
+            or:
+              # (computer accounts, names ending in $: machines, not people)
+              - regexp:
+                  winlog.event_data.TargetUserName: '\$$'
+              # (logons: at the keyboard, network (file shares) and remote desktop; not services, batch or unlocks)
+              - and:
+                  - equals.winlog.event_id: "4624"
+                  - not:
+                      or:
+                        - equals.winlog.event_data.LogonType: "2"
+                        - equals.winlog.event_data.LogonType: "3"
+                        - equals.winlog.event_data.LogonType: "10"
+              # (network logons of nobody: ANONYMOUS LOGON, the null sessions Windows makes itself)
+              - and:
+                  - equals.winlog.event_id: "4624"
+                  - equals.winlog.event_data.TargetUserSid: "S-1-5-7"
+              # (Windows' own per-user services, as on the domain controllers)
+              - and:
+                  - equals.winlog.event_id: "4697"
+                  - regexp:
+                      winlog.event_data.SubjectUserName: '\$$'
+                  - regexp:
+                      winlog.event_data.ServiceName: '^(%(peruser)s)_[0-9a-fA-F]{4,8}$'
+                  - regexp:
+                      winlog.event_data.ServiceFileName: '(?i)^(%%systemroot%%|[a-z]:\\windows)\\system32\\svchost\.exe -k [a-z]+'
+  # (services that crashed (7031, 7034) or did not answer (7011), services installed (7045), an unexpected restart (41,
+  #  6008) and a blue screen (1001))
+  - name: System
+    ignore_older: 72h
+    event_id: 7031, 7034, 7011, 7045, 41, 6008, 1001
+    processors:
+      - drop_event:
+          when:
+            or:
+              - and:
+                  - equals.winlog.event_id: "7045"
+                  - regexp:
+                      winlog.event_data.ServiceName: '^(%(peruser)s)_[0-9a-fA-F]{4,8}$'
+                  - regexp:
+                      winlog.event_data.ImagePath: '(?i)^(%%systemroot%%|[a-z]:\\windows)\\system32\\svchost\.exe -k [a-z]+'
+              # (1001 in the System log is a blue screen only from Windows Error Reporting)
+              - and:
+                  - equals.winlog.event_id: "1001"
+                  - not:
+                      equals.winlog.provider_name: "Microsoft-Windows-WER-SystemErrorReporting"
+  # (programs that crashed (1000) or hung (1002))
+  - name: Application
+    ignore_older: 72h
+    event_id: 1000, 1002
+    processors:
+      - drop_event:
+          when:
+            not:
+              or:
+                - equals.winlog.provider_name: "Application Error"
+                - equals.winlog.provider_name: "Application Hang"
+  - name: Microsoft-Windows-PowerShell/Operational
+    ignore_older: 72h
+    event_id: 4104
+""" % {"dc": dc, "node": node, "peruser": PERUSER} + YML[YML.index("processors:\n  - add_locale"):]
+if SERVER:
+    YML = YML_SERVER
+
+PS = r"""# Sentora Elk node: set up Winlogbeat on this %(what)s (%(dc)s) to send its events to %(node)s.
+# Run as an administrator:  powershell -ExecutionPolicy Bypass -File .\sentora-%(pre)s-%(dc)s.ps1 [-Folder 'C:\winlogbeat']
+# It holds this %(what)s's private key: delete this file once it ran.
 param([string]$Folder = 'C:\winlogbeat')
 $ErrorActionPreference = 'Stop'
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -124,7 +201,7 @@ if ($ver -match 'version (\d+)\.' -and [int]$Matches[1] -lt 8) { throw 'This Win
 
 if (Get-Service winlogbeat -ErrorAction SilentlyContinue) { Stop-Service winlogbeat -ErrorAction SilentlyContinue }
 
-# the certificates: the node's authority (to check the node), this domain controller's own certificate and key
+# the certificates: the node's authority (to check the node), this %(what)s's own certificate and key
 Set-Content -Path "$dir\sentora-elk-ca.crt" -Encoding ascii -Value @'
 %(ca)s
 '@
@@ -149,14 +226,12 @@ Set-Service winlogbeat -StartupType Automatic
 & $exe.FullName test output -c "$dir\winlogbeat.yml" --path.home $dir
 Start-Service winlogbeat
 Write-Host ''
-Write-Host "Winlogbeat sends this domain controller's security events to %(node)s (service: $((Get-Service winlogbeat).Status))."
+Write-Host "Winlogbeat sends this %(what)s's events to %(node)s (service: $((Get-Service winlogbeat).Status))."
 
-# the audit settings the dashboards need (set them in the Default Domain Controllers Policy if one is off)
+# the audit settings the dashboards need (set them in %(gpo)s if one is off)
 Write-Host ''
 Write-Host 'Audit settings (Computer Configuration > Policies > Windows Settings > Security Settings > Advanced Audit Policy):'
-$need = @('Credential Validation', 'Kerberos Authentication Service', 'User Account Management',
-          'Security Group Management', 'Logon', 'Special Logon', 'Account Lockout', 'Audit Policy Change',
-          'Directory Service Changes', 'Process Creation', 'Security System Extension', 'Other Object Access Events')
+$need = @(%(need)s)
 $all = & auditpol.exe /get /category:* /r | ConvertFrom-Csv
 foreach ($n in $need) {
     $row = $all | Where-Object { $_.Subcategory -eq $n } | Select-Object -First 1
@@ -172,6 +247,12 @@ $sbl = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerSh
 Write-Host ('  {0,-36} {1}' -f 'PowerShell Script Block Logging', $(if ($sbl -and $sbl.EnableScriptBlockLogging -eq 1) { 'on (every script block)' } else {
     'off (only the suspicious ones)   <- Administrative Templates > Windows Components > Windows PowerShell > Turn on PowerShell Script Block Logging' }))
 Write-Host ''
-Write-Host "Done. On the Elk node: sentora-elk-node sources. Delete this file now (it holds this DC's key)."
-""" % {"dc": dc, "node": node, "ca": ca, "crt": crt, "key": key, "yml": YML.strip()}
+Write-Host "Done. On the Elk node: sentora-elk-node sources. Delete this file now (it holds this %(what)s's key)."
+""" % {"dc": dc, "node": node, "ca": ca, "crt": crt, "key": key, "yml": YML.strip(),
+       "what": "server" if SERVER else "domain controller", "pre": "srv" if SERVER else "dc",
+       "gpo": "a Group Policy linked to the servers" if SERVER else "the Default Domain Controllers Policy",
+       "need": "'Logon', 'Process Creation', 'Security System Extension'" if SERVER else
+               "'Credential Validation', 'Kerberos Authentication Service', 'User Account Management',\n          'Security Group Management', "
+               "'Logon', 'Special Logon', 'Account Lockout', 'Audit Policy Change',\n          'Directory Service Changes', 'Process Creation', "
+               "'Security System Extension', 'Other Object Access Events'"}
 sys.stdout.write(PS)

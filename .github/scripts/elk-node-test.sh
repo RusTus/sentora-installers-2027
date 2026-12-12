@@ -133,7 +133,7 @@ for _ in $(seq 1 40); do curl -sk -o /dev/null -w '%{http_code}' "https://$IP/lo
 echo | openssl s_client -connect "$IP:443" -CAfile "$W/node-ca.crt" -verify_return_error > /dev/null 2>&1 && ok "Kibana's certificate is signed by the node's own authority" || bad "Kibana's certificate is not the node's"
 KB() { local p=$1; shift; curl -sk -u "sentora-admin:$ADMINPW" -H 'elastic-api-version: 2023-10-31' "$@" "https://$IP$p"; }
 D=$(KB '/api/dashboards?per_page=50')
-for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-wan sentora-webfilter sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
+for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-wan sentora-webfilter sentora-winservers sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
 KB '/api/saved_objects/dashboard/sentora-worldmap' | grep -q 'sentora-world-map' && ok "the world map is on its dashboard" || bad "the world map is not on the World map dashboard"
 [ "$(KB '/api/saved_objects/dashboard/sentora-flows' | grep -o '"id":"sentora-flow-[a-z]*"' | sort -u | wc -l)" = 5 ] && ok "the five flow charts are on the Flows dashboard" || bad "the flow charts are not on the Flows dashboard"
 KB '/api/saved_objects/visualization/sentora-flow-attacks' | grep -q 'vega.github.io/schema' && ok "the flow charts are Vega charts" || bad "the attacks flow chart is not a Vega chart"
@@ -435,8 +435,8 @@ in_box "cat /etc/sentora-elk/sources/dc-$GW.crt" > "$W/dc.crt"; in_box "cat /etc
 in_box 'cd /root && openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout dcx.key -out dcx.csr -subj /CN=sentora-dc-192.0.2.77 2> /dev/null && printf "extendedKeyUsage=clientAuth\n" > dcx.ext && openssl x509 -req -in dcx.csr -CA /etc/sentora-elk/sources/windows-ca.crt -CAkey /etc/sentora-elk/sources/windows-ca.key -CAcreateserial -out dcx.crt -days 2 -extfile dcx.ext 2> /dev/null'
 in_box 'cat /root/dcx.crt' > "$W/dcx.crt"; in_box 'cat /root/dcx.key' > "$W/dcx.key"
 python3 -I "$REPO/tests/elk/winevents.py" > "$W/winevents.ndjson"
-fbsend() { # name cert key: Filebeat on the runner (the node sees the gateway's address), sending the test events to 6518
-    mkdir -p "$W/fb-$1"; cp "$W/node-ca.crt" "$W/winevents.ndjson" "$W/fb-$1/"; cp "$2" "$W/fb-$1/c.crt"; cp "$3" "$W/fb-$1/c.key"
+fbsend() { # name cert key [events]: Filebeat on the runner (the node sees the gateway's address), sending the test events to 6518
+    mkdir -p "$W/fb-$1"; cp "$W/node-ca.crt" "$W/fb-$1/"; cp "${4:-$W/winevents.ndjson}" "$W/fb-$1/winevents.ndjson"; cp "$2" "$W/fb-$1/c.crt"; cp "$3" "$W/fb-$1/c.key"
     printf 'filebeat.inputs:\n  - type: filestream\n    id: dc\n    paths: ["/data/winevents.ndjson"]\n    parsers:\n      - ndjson: {target: "", overwrite_keys: true}\noutput.logstash:\n  hosts: ["%s:6518"]\n  ssl.enabled: true\n  ssl.verification_mode: full\n  ssl.certificate_authorities: ["/data/node-ca.crt"]\n  ssl.certificate: "/data/c.crt"\n  ssl.key: "/data/c.key"\nlogging.level: warning\n' "$IP" > "$W/fb-$1/fb.yml"
     chmod 644 "$W/fb-$1"/*
     docker rm -f "elk-fb-$1" > /dev/null 2>&1
@@ -476,6 +476,47 @@ grep -q "audit policy of dc01 was changed" "$OUT/ad-alerts.txt" && grep -q "Remo
 fbsend wrongip "$W/dcx.crt" "$W/dcx.key"; fbsend other "$W/other.crt" "$W/other.key"
 sleep 30; docker rm -f elk-fb-wrongip elk-fb-other > /dev/null 2>&1; es -X POST 'https://127.0.0.1:9200/logs-windows-*/_refresh' > /dev/null 2>&1
 [ "$(cnt 'logs-windows-*' '{"query":{"match_all":{}}}')" = 24 ] && ok "6518 takes nothing with another address's or another authority's certificate" || bad "6518 took events it should not have"
+# Windows member servers: the same Winlogbeat and port, their own certificate (sentora-srv-), stored apart from the DCs'
+# (the runner has one address: the DC is switched off for this and on again after)
+in_box "sentora-elk-node windows-server $GW" > "$OUT/srv-dc.txt" 2>&1; R=$?
+[ $R -ne 0 ] && grep -q "is a domain controller here" "$OUT/srv-dc.txt" \
+    && ok "windows-server refuses an address that is a DC here" || bad "windows-server on a DC: $(cat "$OUT/srv-dc.txt")"
+in_box "sentora-elk-node windows off $GW" > /dev/null 2>&1
+in_box "sentora-elk-node windows-server $GW" > "$OUT/srv-on.txt" 2>&1 && grep -q "sentora-srv-$GW.ps1" "$OUT/srv-on.txt" && in_box "stat -c %a /root/sentora-srv-$GW.ps1" | grep -qx 600 \
+    && in_box "grep -q 'event_id: 7031, 7034, 7011, 7045, 41, 6008, 1001' /root/sentora-srv-$GW.ps1 && grep -q 'LogonType: \"3\"' /root/sentora-srv-$GW.ps1 && grep -q 'on this server' /root/sentora-srv-$GW.ps1" \
+    && ok "sentora-elk-node windows-server: switched on, with its setup script (the servers' events)" || bad "windows-server on: $(tail -5 "$OUT/srv-on.txt")"
+if command -v pwsh > /dev/null; then
+    in_box "cat /root/sentora-srv-$GW.ps1" > "$W/srv.ps1"
+    pwsh -NoProfile -Command "\$e=\$null; \$t=\$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$W/srv.ps1',[ref]\$t,[ref]\$e); if(\$e){\$e | ForEach-Object { \$_.Message }; exit 1}" > "$OUT/srv-ps1-parse.txt" 2>&1 \
+        && ok "the server's setup script is valid PowerShell" || bad "PowerShell: $(head -3 "$OUT/srv-ps1-parse.txt")"
+fi
+fw_has 6518 "$GW" && ok "the firewall lets the server reach 6518" || bad "no 6518 rule for the server $GW"
+in_box "cat /etc/sentora-elk/sources/srv-$GW.crt" > "$W/srv.crt"; in_box "cat /etc/sentora-elk/sources/srv-$GW.key" > "$W/srv.key"
+python3 -I "$REPO/tests/elk/srvevents.py" > "$W/srvevents.ndjson"
+for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6518 "' && break; sleep 3; done
+fbsend srv "$W/srv.crt" "$W/srv.key" "$W/srvevents.ndjson"
+n=$(waitcnt 'logs-winserver-*' '{"query":{"match_all":{}}}' 14)
+[ "$n" = 14 ] && [ "$(cnt 'logs-windows-*' '{"query":{"match_all":{}}}')" = 24 ] && ok "the server's 14 events arrived, apart from Active Directory's" || bad "server events: $n of 14 ($(docker logs elk-fb-srv 2>&1 | grep -i -m3 -e error -e fail))"
+docker rm -f elk-fb-srv > /dev/null 2>&1
+[ "$(cnt 'logs-winserver-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"blue-screen"}},{"term":{"windows.bugcheck":"0x000000d1"}},{"term":{"host.name":"fs01"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-winserver-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"unexpected-restart"}},{"term":{"windows.bugcheck":"0x000000d1"}}]}}}')" = 1 ] \
+    && ok "an unexpected restart and a blue screen with its stop code" || bad "41/1001: $(es "'https://127.0.0.1:9200/logs-winserver-*/_search?q=event.category:host&filter_path=hits.hits._source'")"
+[ "$(cnt 'logs-winserver-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"service-crashed"}},{"term":{"service.name":"SQL Server (MSSQLSERVER)"}},{"term":{"windows.times":2}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-winserver-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"service-timeout"}},{"term":{"service.name":"Windows Update"}}]}}}')" = 1 ] \
+    && ok "services that crashed (with how often) or did not answer" || bad "7031/7034/7011: $(es "'https://127.0.0.1:9200/logs-winserver-*/_search?q=event.code:70*&filter_path=hits.hits._source.service'")"
+[ "$(cnt 'logs-winserver-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"program-crashed"}},{"term":{"windows.app":"w3wp.exe"}},{"term":{"windows.module":"ntdll.dll"}},{"term":{"windows.exception":"0xc0000374"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-winserver-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"program-hung"}},{"term":{"windows.app":"explorer.exe"}}]}}}')" = 1 ] \
+    && ok "programs that crashed (where, which code) or hung" || bad "1000/1002: $(es "'https://127.0.0.1:9200/logs-winserver-*/_search?q=event.code:100*&filter_path=hits.hits._source.windows'")"
+[ "$(cnt 'logs-winserver-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"logon"}},{"term":{"windows.logon_type":3}},{"term":{"user.name":"jsmith"}}]}}}')" = 1 ] \
+    && ok "a network logon (a file share) is kept on a server" || bad "the server's type 3 logon"
+in_box 'sentora-elk-node alerts' > "$OUT/srv-alerts.txt" 2>&1
+grep -q "fs01 restarted unexpectedly (blue screen 0x000000d1)" "$OUT/srv-alerts.txt" && grep -q "Service SQL Server (MSSQLSERVER) on fs01 crashed" "$OUT/srv-alerts.txt" \
+    && ! grep -q "Remote desktop to fs01" "$OUT/srv-alerts.txt" \
+    && ok "a server's blue screen and a crashed service are alerts; its remote desktop logons are not Active Directory's" || bad "server alerts: $(grep -i -e fs01 "$OUT/srv-alerts.txt" | head -5)"
+in_box 'sentora-elk-node sources' | grep -q "^winserver  *on ($GW, fs01)   last: 20" && ok "sentora-elk-node sources lists the server by name" || bad "sources has no winserver line"
+in_box "sentora-elk-node windows-server off $GW" > /dev/null 2>&1
+in_box 'sentora-elk-node sources' | grep -q '^winserver  *off' && ! in_box "test -e /etc/sentora-elk/sources/srv-$GW.key" && ok "windows-server off: gone, its key too" || bad "windows-server off"
+in_box "sentora-elk-node windows $GW" > /dev/null 2>&1 && fw_has 6518 "$GW" || bad "the DC did not come back on"
 # The web filter: its SIEM export on 6520 (TLS both ways); the runner plays the filter: its own key and request, signed by the node
 say "Web filter (sentora-elk-node webfilter: the filter's request signed, its events on 6520)"
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$W/wf.key" -out "$W/wf.csr" -subj "/CN=hemwebfilter" 2> /dev/null

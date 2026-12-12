@@ -1,0 +1,1012 @@
+{
+ "description": "Made by the Sentora Elk node installer; a copy with another name keeps your own changes (an update replaces this one).",
+ "panels": [
+  {
+   "config": {
+    "layout": "horizontal",
+    "links": [
+     {
+      "destination": "sentora-today",
+      "label": "Today",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-week",
+      "label": "Week",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-flows",
+      "label": "Flows",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-serverwall",
+      "label": "Server wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-backupwall",
+      "label": "Backup wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-netwall",
+      "label": "Network wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-secwall",
+      "label": "Security wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365wall",
+      "label": "Microsoft 365 wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-saleswall",
+      "label": "Sales wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-adwall",
+      "label": "AD wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vswall",
+      "label": "vSphere wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-overview",
+      "label": "Panel: Overview",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-attackers",
+      "label": "Attackers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-fortigate",
+      "label": "FortiGate: web",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vpn",
+      "label": "FortiGate: VPN",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-threats",
+      "label": "FortiGate: threats",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-blocked",
+      "label": "FortiGate: blocked",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wan",
+      "label": "Internet lines",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-webfilter",
+      "label": "Web filter",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-internet",
+      "label": "Internet use",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-veeam",
+      "label": "Veeam backups",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-coverage",
+      "label": "Backup coverage",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-ad",
+      "label": "Active Directory",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-winservers",
+      "label": "Windows servers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vsphere",
+      "label": "vSphere",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifiwall",
+      "label": "Wi-Fi wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifi",
+      "label": "Wi-Fi",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifihealth",
+      "label": "Wi-Fi health",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-switches",
+      "label": "Switches",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365",
+      "label": "Microsoft 365",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-shop",
+      "label": "Online store",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-funnel",
+      "label": "Store funnel",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     }
+    ]
+   },
+   "grid": {
+    "h": 2,
+    "w": 48,
+    "x": 0,
+    "y": 0
+   },
+   "type": "links"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "color": "#4FA3F7",
+       "type": "static"
+      },
+      "field": "host.name",
+      "label": "",
+      "operation": "unique_count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "host.name : *",
+     "language": "kql"
+    },
+    "title": "Servers sending",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 0,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 1
+        },
+        {
+         "color": "#EB5757",
+         "gte": 1
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : (\"unexpected-restart\" or \"blue-screen\") and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Unexpected restarts, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 8,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 5
+        },
+        {
+         "color": "#EB5757",
+         "gte": 5
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"service-crashed\" and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Service crashes, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 16,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 20
+        },
+        {
+         "color": "#EB5757",
+         "gte": 20
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : (\"program-crashed\" or \"program-hung\") and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Program crashes and hangs, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 24,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 20
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 20,
+         "lt": 200
+        },
+        {
+         "color": "#EB5757",
+         "gte": 200
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"logon-failed\" and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Failed logons, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 32,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 3
+        },
+        {
+         "color": "#EB5757",
+         "gte": 3
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"service-installed\" and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Services installed, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 40,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.category : \"host\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "host.name"
+      ],
+      "label": "Machine",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "event.action"
+      ],
+      "label": "What",
+      "limit": 3,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "windows.bugcheck"
+      ],
+      "label": "Stop code",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Restarts and blue screens",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 8
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : (\"service-crashed\" or \"service-timeout\")",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "host.name"
+      ],
+      "label": "Machine",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "service.name"
+      ],
+      "label": "Service",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Services that crashed or did not answer",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 8
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : (\"program-crashed\" or \"program-hung\")",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "windows.app"
+      ],
+      "label": "Program",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "host.name"
+      ],
+      "label": "Machine",
+      "limit": 3,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "windows.module"
+      ],
+      "label": "In",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Programs that crashed or hung",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 20
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"logon-failed\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "user.name"
+      ],
+      "label": "Account",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "windows.reason"
+      ],
+      "label": "Why",
+      "limit": 3,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "host.name"
+      ],
+      "label": "Machine",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Failed logons by account and why",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 20
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "host.name"
+       ],
+       "label": "Machine",
+       "limit": 10,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-winserver",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "label": "Logons",
+        "operation": "count"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "event.action : \"logon\" and windows.system_account : false",
+     "language": "kql"
+    },
+    "title": "Logons by server (people; network logons are file shares)",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 12,
+    "w": 48,
+    "x": 0,
+    "y": 32
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"logon\" and windows.logon_type : 10 and windows.system_account : false",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "host.name"
+      ],
+      "label": "Machine",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "user.name"
+      ],
+      "label": "Account",
+      "limit": 3,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "source.ip"
+      ],
+      "label": "Address",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Remote desktop logons",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 44
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"logon\" and windows.logon_type : 3 and windows.system_account : false",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "host.name"
+      ],
+      "label": "Machine",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "user.name"
+      ],
+      "label": "Account",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Who opened files on which server (network logons)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 44
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"service-installed\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "host.name"
+      ],
+      "label": "Machine",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "service.name"
+      ],
+      "label": "Service",
+      "limit": 3,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "user.name"
+      ],
+      "label": "Account",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Services installed",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 56
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-winserver",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "event.action : \"process-started\" and windows.system_account : false",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "process.name"
+      ],
+      "label": "Program",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "host.name"
+      ],
+      "label": "Machine",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Programs started by people",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 56
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "content": "From the member servers' Winlogbeat (sentora-elk-node windows-server ADDRESS, run once per server). Network logons (type 3) are every file share access, so file servers send the most. Alerts: an unexpected restart or blue screen, a service that crashed."
+   },
+   "grid": {
+    "h": 3,
+    "w": 48,
+    "x": 0,
+    "y": 68
+   },
+   "type": "markdown"
+  }
+ ],
+ "refresh_interval": {
+  "pause": false,
+  "value": 60000
+ },
+ "time_range": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "title": "Sentora: Windows servers"
+}

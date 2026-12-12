@@ -13,6 +13,10 @@
 #                                        through Winlogbeat over TLS on 6518, its own certificate, from ADDRESS only;
 #                                        makes /root/sentora-dc-ADDRESS.ps1, the setup to run on that DC
 #   sentora-elk-node windows off [ADDRESS]   stop taking that DC (or all of them)
+#   sentora-elk-node windows-server ADDRESS   a member server (run once per server): logons, processes, services that crash,
+#                                        unexpected restarts, programs that crash; Winlogbeat over TLS on 6518 like a DC,
+#                                        its own certificate, kept apart (logs-winserver-*); makes /root/sentora-srv-ADDRESS.ps1
+#   sentora-elk-node windows-server off [ADDRESS]   stop taking that server (or all of them)
 #   sentora-elk-node vsphere ADDRESS USER   VMware vCenter (or one ESXi host): hosts, VMs, datastores each minute,
 #                                        read by Metricbeat with a read-only user; vCenter's certificate pinned
 #   sentora-elk-node aruba ADDRESS [udp]   an Aruba device (the Mobility Controller, or a switch; run once for each):
@@ -74,11 +78,12 @@ pipelines() {
         echo "- pipeline.id: sentora"
         echo "  path.config: \"/etc/logstash/conf.d/sentora.conf\""
         local s
-        if [ -s "$SRC/windows" ] && [ -f "$C/files/windows.conf" ]; then
+        if { [ -s "$SRC/windows" ] || [ -s "$SRC/winserver" ]; } && [ -f "$C/files/windows.conf" ]; then
             windows_certs
-            # (the domain controllers' addresses are written into the pipeline's check)
-            list=$(grep -E '^[0-9a-fA-F:.]+$' "$SRC/windows" | sed 's/.*/"&"/' | paste -sd, -)
-            sed "s/SENTORA_DC_LIST/$list/" "$C/files/windows.conf" > /etc/logstash/sources.d/windows.conf.new
+            # (the domain controllers' and the member servers' addresses are written into the pipeline's check)
+            list=$(grep -hE '^[0-9a-fA-F:.]+$' "$SRC/windows" 2> /dev/null | sed 's/.*/"&"/' | paste -sd, -)
+            slist=$(grep -hE '^[0-9a-fA-F:.]+$' "$SRC/winserver" 2> /dev/null | sed 's/.*/"&"/' | paste -sd, -)
+            sed -e "s/SENTORA_DC_LIST/$list/" -e "s/SENTORA_SRV_LIST/$slist/" "$C/files/windows.conf" > /etc/logstash/sources.d/windows.conf.new
             chown root:logstash /etc/logstash/sources.d/windows.conf.new; chmod 640 /etc/logstash/sources.d/windows.conf.new
             mv /etc/logstash/sources.d/windows.conf.new /etc/logstash/sources.d/windows.conf
             echo "- pipeline.id: windows"
@@ -293,7 +298,7 @@ UNIT_EOF
 # which sources are on, for the alerts service (the panel shows it): on or off only, no addresses
 publish() {
     local s out='{'
-    for s in fortigate veeam m365 windows vsphere aruba sflow webfilter; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
+    for s in fortigate veeam m365 windows winserver vsphere aruba sflow webfilter; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
     out="${out%, }}"
     [ -d /etc/sentora-elk-alerts ] && { printf '%s\n' "$out" > /etc/sentora-elk-alerts/sources.json; chown root:sentora-elk-alerts /etc/sentora-elk-alerts/sources.json; chmod 640 /etc/sentora-elk-alerts/sources.json; }
 }
@@ -474,6 +479,43 @@ case "${1:-sources}" in
         say "  powershell -ExecutionPolicy Bypass -File .\\sentora-dc-$a.ps1"
         say "  (it looks for winlogbeat.exe in C:\\winlogbeat; another folder: add -Folder 'D:\\path')"
         say "It sets Winlogbeat up for this node, starts its service, checks the connection and shows which audit settings are off."
+        say "Then: sentora-elk-node sources" ;;
+    windows-server)
+        a=${2:-}
+        if [ "$a" = off ]; then
+            b=${3:-}
+            if [ -n "$b" ]; then grep -vxF "$b" "$SRC/winserver" > "$SRC/winserver.new" 2> /dev/null; mv "$SRC/winserver.new" "$SRC/winserver"; rm -f "$SRC/srv-$b.crt" "$SRC/srv-$b.key"
+            else rm -f "$SRC/winserver" "$SRC"/srv-*.crt "$SRC"/srv-*.key; fi
+            [ -s "$SRC/winserver" ] || rm -f "$SRC/winserver"
+            apply; say "The server${b:+ $b} is no longer taken."; exit 0
+        fi
+        ip_ok "$a" || { say "sentora-elk-node windows-server ADDRESS   (a Windows member server's address as this node sees it; run once for each)"; exit 2; }
+        grep -qxF "$a" "$SRC/windows" 2> /dev/null && { say "$a is a domain controller here (sentora-elk-node windows): a DC sends as a DC."; exit 2; }
+        windows_ca || { say "Could not make the Windows authority."; exit 1; }
+        # its own certificate, named after its address (Logstash checks both; sentora-srv-: stored with the servers)
+        if [ ! -s "$SRC/srv-$a.crt" ]; then
+            openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$SRC/srv-$a.key.tmp" -out "$SRC/srv-$a.csr" -subj "/CN=sentora-srv-$a" 2> /dev/null
+            openssl pkcs8 -topk8 -nocrypt -in "$SRC/srv-$a.key.tmp" -out "$SRC/srv-$a.key"; rm -f "$SRC/srv-$a.key.tmp"
+            printf 'basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > "$SRC/srv.ext"
+            openssl x509 -req -in "$SRC/srv-$a.csr" -CA "$SRC/windows-ca.crt" -CAkey "$SRC/windows-ca.key" -CAcreateserial -out "$SRC/srv-$a.crt" -days 3650 -extfile "$SRC/srv.ext" 2> /dev/null \
+                || { say "Could not make the server's certificate."; exit 1; }
+            rm -f "$SRC/srv-$a.csr" "$SRC/srv.ext"
+        fi
+        touch "$SRC/winserver"; grep -qxF "$a" "$SRC/winserver" || echo "$a" >> "$SRC/winserver"; chmod 600 "$SRC/winserver"
+        apply || exit 1
+        me=$(hostname -I 2> /dev/null | awk '{print $1}')
+        out=/root/sentora-srv-$a.ps1
+        python3 -I "$LIB/winsetup.py" "$me" "$a" $C/ca.crt "$SRC/srv-$a.crt" "$SRC/srv-$a.key" server > "$out.new" && mv "$out.new" "$out" && chmod 600 "$out" \
+            || { rm -f "$out.new"; say "Could not write the setup script."; exit 1; }
+        say "The node takes the events of the server $a on port 6518 (TLS both ways, its certificate only), kept apart from the DCs'."
+        say ""
+        say "On your PC, copy this file from the node: $out"
+        say "  (it holds that server's private key: keep it to yourself, delete it once it ran)"
+        say "On the server $a, as an administrator, in PowerShell:"
+        say "  powershell -ExecutionPolicy Bypass -File .\\sentora-srv-$a.ps1"
+        say "  (it looks for winlogbeat.exe in C:\\winlogbeat; another folder: add -Folder 'D:\\path')"
+        say "It sets Winlogbeat up for this node, starts its service, checks the connection and shows which audit settings are off."
+        say "  (network logons, type 3, are every file share access: on a file server they are most of what it sends)"
         say "Then: sentora-elk-node sources" ;;
     webfilter)
         a=${2:-}
@@ -840,6 +882,14 @@ print(json.dumps({"controllers": l}))' "$a" "$u" "$fp" || exit 1
                 printf '%-10s on (%s)   last: %s\n' "windows" "$d" "${last:-nothing yet}"
             done < "$SRC/windows"
         else printf '%-10s off\n' "windows"; fi
+        if [ -s "$SRC/winserver" ]; then
+            while read -r d; do
+                [ -n "$d" ] || continue
+                r=$(es "https://127.0.0.1:9200/logs-winserver-default/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source" -d "{\"_source\":[\"@timestamp\",\"host.name\"],\"query\":{\"term\":{\"observer.ip\":\"$d\"}}}" 2> /dev/null)
+                last=$(printf '%s' "$r" | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p'); nm=$(printf '%s' "$r" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+                printf '%-10s on (%s%s)   last: %s\n' "winserver" "$d" "${nm:+, $nm}" "${last:-nothing yet}"
+            done < "$SRC/winserver"
+        else printf '%-10s off\n' "winserver"; fi
         if [ -s "$SRC/vsphere" ]; then
             last=$(es "https://127.0.0.1:9200/logs-vsphere-default/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
             printf '%-10s on (%s)   last: %s\n' "vsphere" "$(cut -d' ' -f1 "$SRC/vsphere")" "${last:-nothing yet}"

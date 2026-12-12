@@ -190,6 +190,14 @@
       "type": "dashboardLink"
      },
      {
+      "destination": "sentora-winservers",
+      "label": "Windows servers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
       "destination": "sentora-vsphere",
       "label": "vSphere",
       "options": {

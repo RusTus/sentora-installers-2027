@@ -446,7 +446,7 @@ SOURCES = [("sentora-today", "Today"), ("sentora-week", "Week"), ("sentora-flows
            ("sentora-overview", "Panel: Overview"), ("sentora-attackers", "Attackers"),
            ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"), ("sentora-blocked", "FortiGate: blocked"), ("sentora-wan", "Internet lines"), ("sentora-webfilter", "Web filter"),
            ("sentora-internet", "Internet use"), ("sentora-veeam", "Veeam backups"), ("sentora-coverage", "Backup coverage"),
-           ("sentora-ad", "Active Directory"), ("sentora-vsphere", "vSphere"), ("sentora-wifiwall", "Wi-Fi wall"), ("sentora-wifi", "Wi-Fi"), ("sentora-wifihealth", "Wi-Fi health"),
+           ("sentora-ad", "Active Directory"), ("sentora-winservers", "Windows servers"), ("sentora-vsphere", "vSphere"), ("sentora-wifiwall", "Wi-Fi wall"), ("sentora-wifi", "Wi-Fi"), ("sentora-wifihealth", "Wi-Fi health"),
            ("sentora-switches", "Switches"), ("sentora-m365", "Microsoft 365"), ("sentora-shop", "Online store"), ("sentora-funnel", "Store funnel")]
 FGT = {"type": "data_view_reference", "ref_id": "sentora-fortigate"}
 VEEAM = {"type": "data_view_reference", "ref_id": "sentora-veeam"}
@@ -1288,6 +1288,34 @@ BOARDS["sentora-webfilter"] = build_src("sentora-webfilter", "Web filter", [
                   "newly registered domains, and the filter gone quiet."))],
 ])
 BOARDS["sentora-webfilter"]["time_range"] = {"from": "now-24h", "to": "now"}
+
+# The Windows member servers (sentora-elk-node windows-server): logons (file shares, remote desktop, at the keyboard) and
+# failed ones, services that crash or hang, unexpected restarts and blue screens, programs that crash or hang, what was
+# started and installed. Kept apart from Active Directory (logs-winserver-*).
+SRV = {"type": "data_view_reference", "ref_id": "sentora-winserver"}
+NAMES.update({"windows.app": "Program", "windows.module": "In", "windows.exception": "Code", "windows.bugcheck": "Stop code", "windows.logon_kind": "Kind",
+              "user.name": "Account", "windows.reason": "Why", "process.name": "Program", "process.command_line": "Command line"})
+PEOPLE = " and windows.system_account : false"
+BOARDS["sentora-winservers"] = build_src("sentora-winservers", "Windows servers", [
+    [(8, 6, tile("Servers sending", SRV, "host.name : *", UNIQ("host.name"), {"type": "static", "color": BLUE})),
+     (8, 6, tile("Unexpected restarts, 24 hours", SRV, 'event.action : ("unexpected-restart" or "blue-screen")' + DAY, {"operation": "count"}, LOW(1, 1))),
+     (8, 6, tile("Service crashes, 24 hours", SRV, 'event.action : "service-crashed"' + DAY, {"operation": "count"}, LOW(1, 5))),
+     (8, 6, tile("Program crashes and hangs, 24 hours", SRV, 'event.action : ("program-crashed" or "program-hung")' + DAY, {"operation": "count"}, LOW(1, 20))),
+     (8, 6, tile("Failed logons, 24 hours", SRV, 'event.action : "logon-failed"' + DAY, {"operation": "count"}, LOW(20, 200))),
+     (8, 6, tile("Services installed, 24 hours", SRV, 'event.action : "service-installed"' + DAY, {"operation": "count"}, LOW(1, 3)))],
+    [(24, 12, counts("Restarts and blue screens", SRV, 'event.category : "host"', ["host.name", "event.action", "windows.bugcheck"], 20)),
+     (24, 12, counts("Services that crashed or did not answer", SRV, 'event.action : ("service-crashed" or "service-timeout")', ["host.name", "service.name"], 20))],
+    [(24, 12, counts("Programs that crashed or hung", SRV, 'event.action : ("program-crashed" or "program-hung")', ["windows.app", "host.name", "windows.module"], 20)),
+     (24, 12, counts("Failed logons by account and why", SRV, 'event.action : "logon-failed"', ["user.name", "windows.reason", "host.name"], 20))],
+    [(48, 12, overtime("Logons by server (people; network logons are file shares)", SRV, 'event.action : "logon"' + PEOPLE, [{"operation": "count", "label": "Logons"}], "host.name", 10))],
+    [(24, 12, counts("Remote desktop logons", SRV, 'event.action : "logon" and windows.logon_type : 10' + PEOPLE, ["host.name", "user.name", "source.ip"], 20)),
+     (24, 12, counts("Who opened files on which server (network logons)", SRV, 'event.action : "logon" and windows.logon_type : 3' + PEOPLE, ["host.name", "user.name"], 20))],
+    [(24, 12, counts("Services installed", SRV, 'event.action : "service-installed"', ["host.name", "service.name", "user.name"], 20)),
+     (24, 12, counts("Programs started by people", SRV, 'event.action : "process-started"' + PEOPLE, ["process.name", "host.name"], 20))],
+    [(48, 3, note("From the member servers' Winlogbeat (sentora-elk-node windows-server ADDRESS, run once per server). Network logons (type 3) are "
+                  "every file share access, so file servers send the most. Alerts: an unexpected restart or blue screen, a service that crashed."))],
+])
+BOARDS["sentora-winservers"]["time_range"] = {"from": "now-24h", "to": "now"}
 
 BOARDS["sentora-wifi"] = build_src("sentora-wifi", "Wi-Fi", [
     [(8, 6, tile("On the Wi-Fi now", ARU, CLI + NOW10, UNIQ("client.mac"), {"type": "static", "color": BLUE})),

@@ -190,6 +190,14 @@
       "type": "dashboardLink"
      },
      {
+      "destination": "sentora-winservers",
+      "label": "Windows servers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
       "destination": "sentora-vsphere",
       "label": "vSphere",
       "options": {
@@ -888,7 +896,7 @@
       "fields": [
        "user.name"
       ],
-      "label": "Person",
+      "label": "Account",
       "limit": 15,
       "operation": "terms"
      },
@@ -978,7 +986,7 @@
       "fields": [
        "user.name"
       ],
-      "label": "Person",
+      "label": "Account",
       "limit": 20,
       "operation": "terms"
      },

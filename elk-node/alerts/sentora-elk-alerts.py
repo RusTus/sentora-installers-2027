@@ -433,6 +433,35 @@ def check():
     vpn_checks(L, W, found)
     webfilter_checks(L, W, found)
 
+    # Windows member servers (when switched on): an unexpected restart or blue screen in the last day, a service that crashed
+    # in the last hour
+    r = search("logs-winserver-*", {"size": 100, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "event.action", "host.name", "service.name",
+                                                                                               "windows.bugcheck", "windows.times"],
+        "query": {"bool": {"filter": [{"range": {"@timestamp": {"gte": "now-24h"}}}], "should": [
+            {"terms": {"event.action": ["unexpected-restart", "unexpected-shutdown", "blue-screen"]}},
+            {"bool": {"filter": [{"term": {"event.action": "service-crashed"}}, {"range": {"@timestamp": {"gte": "now-1h"}}}]}}], "minimum_should_match": 1}}})
+    for h in r.get("hits", {}).get("hits", []):
+        x = h["_source"]
+        act, host = (x.get("event") or {}).get("action"), str((x.get("host") or {}).get("name") or "?")[:80]
+        w = x.get("windows") or {}
+        if act == "service-crashed":
+            svc = str((x.get("service") or {}).get("name") or "?")[:100]
+            key = "srv-service:" + slug(host + "-" + svc)
+            if any(f[0] == key for f in found):
+                continue
+            found.append((key, "warning", "Service %s on %s crashed" % (svc[:60], host),
+                          "The service %s on the server %s stopped unexpectedly (%s%s). Windows may restart it; look at why in its own log."
+                          % (svc, host, at_utc(x.get("@timestamp")), (", %s times so far" % w["times"]) if isinstance(w.get("times"), int) and w["times"] > 1 else ""), "sentora-winservers"))
+            continue
+        key = "srv-restart:" + slug(host)
+        if any(f[0] == key for f in found):
+            continue
+        bc = w.get("bugcheck")
+        found.append((key, "warning", "%s restarted unexpectedly%s" % (host, " (blue screen %s)" % bc if bc else ""),
+                      "The server %s %s (%s)%s. Check its System log and, for a blue screen, the dump file."
+                      % (host, "had a blue screen" if act == "blue-screen" else "restarted without being shut down properly", at_utc(x.get("@timestamp")),
+                         (": stop code %s" % bc) if bc else ""), "sentora-winservers"))
+
     # Active Directory (when switched on): lockouts, admin groups, a cleared log or changed audit policy, remote desktop
     # from elsewhere, guessing, a domain controller gone quiet
     watched_groups = {g.lower() for g in W["ad_groups"]}
