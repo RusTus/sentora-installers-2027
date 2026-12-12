@@ -1,0 +1,169 @@
+{
+  "index_patterns": [
+    "logs-webfilter-*"
+  ],
+  "data_stream": {},
+  "priority": 250,
+  "composed_of": [
+    "logs@mappings",
+    "logs@settings",
+    "ecs@mappings"
+  ],
+  "_meta": {
+    "description": "Sentora Elk node: the web filter (sentora-elk-node webfilter): relay switches, services, network cards, virus hits, new devices, intrusion alerts, blocked lookups, stats"
+  },
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "sentora-logs",
+      "index.number_of_replicas": 0,
+      "index.default_pipeline": "logs@default-pipeline"
+    },
+    "mappings": {
+      "properties": {
+        "webfilter": {
+          "properties": {
+            "kind": {
+              "type": "keyword"
+            },
+            "blocked": {
+              "type": "boolean"
+            },
+            "dns": {
+              "properties": {
+                "base": {
+                  "type": "keyword"
+                },
+                "random": {
+                  "type": "boolean"
+                },
+                "newly": {
+                  "type": "boolean"
+                },
+                "sub_length": {
+                  "type": "long"
+                }
+              }
+            }
+          }
+        },
+        "cynthology": {
+          "properties": {
+            "source": {
+              "type": "keyword"
+            },
+            "category": {
+              "type": "keyword"
+            },
+            "app": {
+              "type": "keyword"
+            },
+            "app_found_by": {
+              "type": "keyword"
+            },
+            "alpn": {
+              "type": "keyword"
+            },
+            "ech": {
+              "type": "keyword"
+            },
+            "file": {
+              "type": "keyword"
+            },
+            "details": {
+              "type": "keyword",
+              "index": false,
+              "doc_values": false
+            },
+            "search": {
+              "properties": {
+                "terms": {
+                  "type": "text"
+                },
+                "engine": {
+                  "type": "keyword"
+                }
+              }
+            },
+            "guard": {
+              "properties": {
+                "reason": {
+                  "type": "keyword",
+                  "ignore_above": 1024
+                },
+                "hold": {
+                  "type": "long"
+                }
+              }
+            },
+            "service": {
+              "properties": {
+                "open_files": {
+                  "type": "long"
+                },
+                "open_files_limit": {
+                  "type": "long"
+                }
+              }
+            },
+            "nic": {
+              "properties": {
+                "interface": {
+                  "type": "keyword"
+                },
+                "speed": {
+                  "type": "long"
+                }
+              }
+            },
+            "av": {
+              "properties": {
+                "threat": {
+                  "type": "keyword"
+                }
+              }
+            },
+            "device": {
+              "properties": {
+                "vendor": {
+                  "type": "keyword"
+                },
+                "kind": {
+                  "type": "keyword"
+                },
+                "os": {
+                  "type": "keyword"
+                },
+                "side": {
+                  "type": "keyword"
+                }
+              }
+            },
+            "stats": {
+              "properties": {
+                "cpu_pct": {
+                  "type": "float"
+                },
+                "mem_pct": {
+                  "type": "float"
+                },
+                "disk_pct": {
+                  "type": "float"
+                },
+                "load1": {
+                  "type": "float"
+                }
+              }
+            }
+          }
+        },
+        "labels": {
+          "properties": {
+            "policy_group": {
+              "type": "keyword"
+            }
+          }
+        }
+      }
+    }
+  }
+}

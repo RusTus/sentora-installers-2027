@@ -150,6 +150,14 @@
       "type": "dashboardLink"
      },
      {
+      "destination": "sentora-webfilter",
+      "label": "Web filter",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
       "destination": "sentora-internet",
       "label": "Internet use",
       "options": {

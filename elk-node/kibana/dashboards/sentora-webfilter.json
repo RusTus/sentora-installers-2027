@@ -1,0 +1,1060 @@
+{
+ "description": "Made by the Sentora Elk node installer; a copy with another name keeps your own changes (an update replaces this one).",
+ "panels": [
+  {
+   "config": {
+    "layout": "horizontal",
+    "links": [
+     {
+      "destination": "sentora-today",
+      "label": "Today",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-week",
+      "label": "Week",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-flows",
+      "label": "Flows",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-serverwall",
+      "label": "Server wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-backupwall",
+      "label": "Backup wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-netwall",
+      "label": "Network wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-secwall",
+      "label": "Security wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365wall",
+      "label": "Microsoft 365 wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-saleswall",
+      "label": "Sales wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-adwall",
+      "label": "AD wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vswall",
+      "label": "vSphere wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-overview",
+      "label": "Panel: Overview",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-attackers",
+      "label": "Attackers",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-fortigate",
+      "label": "FortiGate: web",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vpn",
+      "label": "FortiGate: VPN",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-threats",
+      "label": "FortiGate: threats",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-blocked",
+      "label": "FortiGate: blocked",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wan",
+      "label": "Internet lines",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-webfilter",
+      "label": "Web filter",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-internet",
+      "label": "Internet use",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-veeam",
+      "label": "Veeam backups",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-coverage",
+      "label": "Backup coverage",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-ad",
+      "label": "Active Directory",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-vsphere",
+      "label": "vSphere",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifiwall",
+      "label": "Wi-Fi wall",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifi",
+      "label": "Wi-Fi",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-wifihealth",
+      "label": "Wi-Fi health",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-switches",
+      "label": "Switches",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-m365",
+      "label": "Microsoft 365",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-shop",
+      "label": "Online store",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     },
+     {
+      "destination": "sentora-funnel",
+      "label": "Store funnel",
+      "options": {
+       "use_time_range": false
+      },
+      "type": "dashboardLink"
+     }
+    ]
+   },
+   "grid": {
+    "h": 2,
+    "w": 48,
+    "x": 0,
+    "y": 0
+   },
+   "type": "links"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 3
+        },
+        {
+         "color": "#EB5757",
+         "gte": 3
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"guard\" and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Relay switches, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 0,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 5
+        },
+        {
+         "color": "#EB5757",
+         "gte": 5
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"service\" and event.action : (\"crash\" or \"error\") and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Service crashes and errors, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 8,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 10
+        },
+        {
+         "color": "#EB5757",
+         "gte": 10
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"ids\" and event.severity <= 2 and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Intrusion alerts (severity 1-2), 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 16,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "range": "absolute",
+       "steps": [
+        {
+         "color": "#24C28A",
+         "lt": 1
+        },
+        {
+         "color": "#F2C94C",
+         "gte": 1,
+         "lt": 5
+        },
+        {
+         "color": "#EB5757",
+         "gte": 5
+        }
+       ],
+       "type": "dynamic"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"av\" and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Viruses stopped, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 24,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "color": "#4FA3F7",
+       "type": "static"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"device\" and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "New devices, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 32,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "color": {
+       "color": "#4FA3F7",
+       "type": "static"
+      },
+      "label": "",
+      "operation": "count",
+      "type": "primary"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"dns\" and @timestamp >= \"now-24h\"",
+     "language": "kql"
+    },
+    "title": "Lookups, 24 hours",
+    "type": "metric"
+   },
+   "grid": {
+    "h": 6,
+    "w": 8,
+    "x": 40,
+    "y": 2
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"guard\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "event.action"
+      ],
+      "label": "What",
+      "limit": 10,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "cynthology.guard.reason"
+      ],
+      "label": "Reason",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Relay: filtering (inline) or letting all through (bypass)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 8
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "data_source": {
+       "ref_id": "sentora-webfilter",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "field": "cynthology.stats.cpu_pct",
+        "format": {
+         "decimals": 1,
+         "type": "number"
+        },
+        "label": "CPU %",
+        "operation": "average"
+       },
+       {
+        "field": "cynthology.stats.mem_pct",
+        "format": {
+         "decimals": 1,
+         "type": "number"
+        },
+        "label": "Memory %",
+        "operation": "average"
+       },
+       {
+        "field": "cynthology.stats.disk_pct",
+        "format": {
+         "decimals": 1,
+         "type": "number"
+        },
+        "label": "Disk %",
+        "operation": "average"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "webfilter.kind : \"stats\"",
+     "language": "kql"
+    },
+    "title": "CPU, memory and disk (%, average)",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 8
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "field": "cynthology.service.open_files",
+      "label": "Open",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     },
+     {
+      "field": "cynthology.service.open_files_limit",
+      "label": "Limit",
+      "operation": "last_value",
+      "time_field": "@timestamp"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"service\" and event.action : \"open-files\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "service.name"
+      ],
+      "label": "Service",
+      "limit": 20,
+      "operation": "terms",
+      "rank_by": {
+       "direction": "asc",
+       "type": "alphabetical"
+      }
+     }
+    ],
+    "title": "Services: open files now (of their limit)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 20
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"service\" and not event.action : \"open-files\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "service.name"
+      ],
+      "label": "Service",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "event.action"
+      ],
+      "label": "What",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Services: starts, stops, crashes, errors",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 20
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"ids\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "rule.name"
+      ],
+      "label": "Rule",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "source.ip"
+      ],
+      "label": "Address",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Intrusion alerts by rule (severity 1 is the highest)",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 32
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"nic\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "cynthology.nic.interface"
+      ],
+      "label": "Interface",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "event.action"
+      ],
+      "label": "What",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Network cards: links up and down, resets",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 32
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"av\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "cynthology.av.threat"
+      ],
+      "label": "Threat",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "source.ip"
+      ],
+      "label": "Address",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Viruses stopped",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 44
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Seen",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"device\"",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "source.mac"
+      ],
+      "label": "MAC",
+      "limit": 30,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "host.hostname"
+      ],
+      "label": "Name",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "New devices",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 44
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"dns\" and webfilter.blocked : true",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "rule.category"
+      ],
+      "label": "Category",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "webfilter.dns.base"
+      ],
+      "label": "Domain",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Blocked lookups by category",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 0,
+    "y": 56
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "data_source": {
+     "ref_id": "sentora-webfilter",
+     "type": "data_view_reference"
+    },
+    "metrics": [
+     {
+      "label": "Times",
+      "operation": "count"
+     }
+    ],
+    "query": {
+     "expression": "webfilter.kind : \"dns\" and (webfilter.dns.random : true or webfilter.dns.newly : true)",
+     "language": "kql"
+    },
+    "rows": [
+     {
+      "fields": [
+       "source.ip"
+      ],
+      "label": "Address",
+      "limit": 20,
+      "operation": "terms"
+     },
+     {
+      "fields": [
+       "webfilter.dns.base"
+      ],
+      "label": "Domain",
+      "limit": 3,
+      "operation": "terms"
+     }
+    ],
+    "title": "Random-looking names and newly registered domains, by device",
+    "type": "data_table"
+   },
+   "grid": {
+    "h": 12,
+    "w": 24,
+    "x": 24,
+    "y": 56
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "layers": [
+     {
+      "breakdown_by": {
+       "fields": [
+        "webfilter.blocked"
+       ],
+       "label": "webfilter.blocked",
+       "limit": 2,
+       "operation": "terms"
+      },
+      "data_source": {
+       "ref_id": "sentora-webfilter",
+       "type": "data_view_reference"
+      },
+      "type": "line",
+      "x": {
+       "field": "@timestamp",
+       "operation": "date_histogram"
+      },
+      "y": [
+       {
+        "label": "Lookups",
+        "operation": "count"
+       }
+      ]
+     }
+    ],
+    "legend": {
+     "position": "right",
+     "visibility": "visible"
+    },
+    "query": {
+     "expression": "webfilter.kind : \"dns\"",
+     "language": "kql"
+    },
+    "title": "Lookups over time: let through and blocked",
+    "type": "xy"
+   },
+   "grid": {
+    "h": 12,
+    "w": 48,
+    "x": 0,
+    "y": 68
+   },
+   "type": "vis"
+  },
+  {
+   "config": {
+    "content": "From the web filter's SIEM export (sentora-elk-node webfilter ADDRESS). Lookups let through are kept 14 days, connections 7 days, the rest as long as the logs. Alerts: the relay switching more than twice an hour, a service crashing or out of open files, a severity 1 intrusion alert with one of your own devices, a device looking up many random names under one domain or several newly registered domains, and the filter gone quiet."
+   },
+   "grid": {
+    "h": 3,
+    "w": 48,
+    "x": 0,
+    "y": 80
+   },
+   "type": "markdown"
+  }
+ ],
+ "refresh_interval": {
+  "pause": false,
+  "value": 60000
+ },
+ "time_range": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "title": "Sentora: Web filter"
+}

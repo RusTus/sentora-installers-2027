@@ -440,10 +440,10 @@ wait_for 120 bash -c "esapi GET /_cluster/health | grep -Eq '\"status\":\"(green
 
 ui_step "Sentora's logs in Elasticsearch: template, keeping time, users"
 mkdir -p "$CONF/files"
-for f in elasticsearch/ilm-policy.json elasticsearch/index-template.json logstash/sentora.conf elasticsearch/fortigate-template.json elasticsearch/veeam-template.json elasticsearch/m365-template.json elasticsearch/shop-template.json elasticsearch/windows-template.json elasticsearch/vsphere-template.json elasticsearch/aruba-template.json elasticsearch/sflow-template.json elasticsearch/sflow-ilm.json company/fortigate.conf company/veeam.conf company/windows.conf company/vsphere.conf company/aruba.conf company/sflow.conf; do
+for f in elasticsearch/ilm-policy.json elasticsearch/index-template.json logstash/sentora.conf elasticsearch/fortigate-template.json elasticsearch/veeam-template.json elasticsearch/m365-template.json elasticsearch/shop-template.json elasticsearch/windows-template.json elasticsearch/vsphere-template.json elasticsearch/aruba-template.json elasticsearch/sflow-template.json elasticsearch/sflow-ilm.json elasticsearch/webfilter-template.json elasticsearch/webfilter-ilm.json company/fortigate.conf company/veeam.conf company/windows.conf company/vsphere.conf company/aruba.conf company/sflow.conf company/webfilter.conf; do
     get "$f" "$CONF/files/$(basename "$f")" || die "Could not get $f."
 done
-python3 -I -c 'import json,sys; [json.load(open(f)) for f in sys.argv[1:]]' "$CONF/files/ilm-policy.json" "$CONF/files/index-template.json" "$CONF/files/fortigate-template.json" "$CONF/files/veeam-template.json" "$CONF/files/m365-template.json" "$CONF/files/shop-template.json" "$CONF/files/windows-template.json" "$CONF/files/vsphere-template.json" "$CONF/files/aruba-template.json" "$CONF/files/sflow-template.json" "$CONF/files/sflow-ilm.json" || die "Sentora's Elasticsearch files are damaged."
+python3 -I -c 'import json,sys; [json.load(open(f)) for f in sys.argv[1:]]' "$CONF/files/ilm-policy.json" "$CONF/files/index-template.json" "$CONF/files/fortigate-template.json" "$CONF/files/veeam-template.json" "$CONF/files/m365-template.json" "$CONF/files/shop-template.json" "$CONF/files/windows-template.json" "$CONF/files/vsphere-template.json" "$CONF/files/aruba-template.json" "$CONF/files/sflow-template.json" "$CONF/files/sflow-ilm.json" "$CONF/files/webfilter-template.json" "$CONF/files/webfilter-ilm.json" || die "Sentora's Elasticsearch files are damaged."
 [ -n "$RETENTION" ] && echo "$RETENTION" > "$CONF/retention"
 [ -s "$CONF/retention" ] || echo 30 > "$CONF/retention"
 DAYS=$(cat "$CONF/retention")
@@ -460,8 +460,21 @@ fi
 [ -s "$CONF/sflow-days" ] || echo 14 > "$CONF/sflow-days"
 sed "s/SFLOW_DAYS/$(cat "$CONF/sflow-days")/g" "$CONF/files/sflow-ilm.json" > "$CONF/files/sflow-ilm-now.json"
 esapi PUT /_ilm/policy/sentora-sflow "$CONF/files/sflow-ilm-now.json" | grep -q '"acknowledged":true' || die "Elasticsearch refused sFlow's keeping time (see $LOG)."
+# (the web filter: its lookups that were let through 14 days, its connections 7 days, the rest as long as the logs)
+for x in "webdns|lookups|14" "webflows|connections|7"; do
+    IFS='|' read -r wn ww wd <<< "$x"
+    sed -e "s/WF_DAYS/$wd/g" -e "s/WF_WHAT/$ww/" "$CONF/files/webfilter-ilm.json" > "$CONF/files/wf-ilm-now.json"
+    esapi PUT "/_ilm/policy/sentora-$wn" "$CONF/files/wf-ilm-now.json" | grep -q '"acknowledged":true' || die "Elasticsearch refused the web filter's keeping time (see $LOG)."
+done
+for x in dns flows; do
+    python3 -I -c 'import json,sys
+t = json.load(open(sys.argv[1])); s = sys.argv[2]
+t["index_patterns"] = ["logs-webfilter.%s-*" % s]; t["priority"] = 251; t["template"]["settings"]["index.lifecycle.name"] = "sentora-web" + s
+print(json.dumps(t))' "$CONF/files/webfilter-template.json" "$x" > "$CONF/files/webfilter.$x-template.json" || die "Could not make the web filter's $x template."
+    esapi PUT "/_index_template/logs-webfilter.$x" "$CONF/files/webfilter.$x-template.json" | grep -q '"acknowledged":true' || die "Elasticsearch refused the web filter's $x template (see $LOG)."
+done
 # (other sources: a FortiGate, Veeam, Microsoft 365; each its own data stream, used once it is switched on)
-for t in fortigate veeam m365 windows vsphere aruba sflow; do
+for t in fortigate veeam m365 windows vsphere aruba sflow webfilter; do
     esapi PUT "/_index_template/logs-$t" "$CONF/files/$t-template.json" | grep -q '"acknowledged":true' || die "Elasticsearch refused the $t template (see $LOG)."
 done
 # (Active Directory from before processes and PowerShell were read: a new part with their field types at the next event)
@@ -472,7 +485,7 @@ fi
 # (an online store on the panel: one copy of each order, product line and search, in the index sentora-shop)
 esapi PUT /_index_template/sentora-shop "$CONF/files/shop-template.json" | grep -q '"acknowledged":true' || die "Elasticsearch refused the store's template (see $LOG)."
 # Logstash may only add lines to Sentora's logs; the administrators read them (and use Kibana) and change nothing else
-printf '%s' '{"cluster":["monitor","manage_index_templates","manage_ilm"],"indices":[{"names":["logs-sentora-*","logs-fortigate-*","logs-veeam-*","logs-windows-*","logs-vsphere-*","logs-aruba-*","logs-sflow-*"],"privileges":["create_doc","create_index","auto_configure","view_index_metadata"]},{"names":["sentora-shop"],"privileges":["index","create_index","view_index_metadata"]}]}' > "$CONF/files/role-writer.json"
+printf '%s' '{"cluster":["monitor","manage_index_templates","manage_ilm"],"indices":[{"names":["logs-sentora-*","logs-fortigate-*","logs-veeam-*","logs-windows-*","logs-vsphere-*","logs-aruba-*","logs-sflow-*","logs-webfilter*"],"privileges":["create_doc","create_index","auto_configure","view_index_metadata"]},{"names":["sentora-shop"],"privileges":["index","create_index","view_index_metadata"]}]}' > "$CONF/files/role-writer.json"
 printf '%s' '{"cluster":["monitor"],"indices":[{"names":["logs-sentora-*"],"privileges":["read","view_index_metadata","monitor"]}],"applications":[{"application":"kibana-.kibana","privileges":["all"],"resources":["*"]}]}' > "$CONF/files/role-reader.json"
 esapi PUT /_security/role/sentora_logstash_writer "$CONF/files/role-writer.json" | grep -q '"role"' || die "Could not make Logstash's role."
 esapi PUT /_security/role/sentora_admin "$CONF/files/role-reader.json" | grep -q '"role"' || die "Could not make the administrators' role."
@@ -486,7 +499,7 @@ esapi PUT /_security/role/sentora_heartbeat_writer "$CONF/files/role-hb.json" | 
 printf '{"password":"%s","roles":["sentora_heartbeat_writer"],"full_name":"Heartbeat (uptime checks)"}' "$(cat "$CONF/heartbeat.pw")" > "$CONF/files/u.json"
 esapi PUT /_security/user/sentora_heartbeat "$CONF/files/u.json" | grep -q '"created"' || die "Could not make Heartbeat's user."
 # the administrators read the uptime results too
-printf '%s' '{"cluster":["monitor"],"indices":[{"names":["logs-sentora-*","heartbeat-*","logs-fortigate-*","logs-veeam-*","logs-m365-*","logs-windows-*","logs-vsphere-*","logs-aruba-*","logs-sflow-*","sentora-shop"],"privileges":["read","view_index_metadata","monitor"]}],"applications":[{"application":"kibana-.kibana","privileges":["all"],"resources":["*"]}]}' > "$CONF/files/role-reader.json"
+printf '%s' '{"cluster":["monitor"],"indices":[{"names":["logs-sentora-*","heartbeat-*","logs-fortigate-*","logs-veeam-*","logs-m365-*","logs-windows-*","logs-vsphere-*","logs-aruba-*","logs-sflow-*","logs-webfilter*","sentora-shop"],"privileges":["read","view_index_metadata","monitor"]}],"applications":[{"application":"kibana-.kibana","privileges":["all"],"resources":["*"]}]}' > "$CONF/files/role-reader.json"
 esapi PUT /_security/role/sentora_admin "$CONF/files/role-reader.json" | grep -q '"role"' || die "Could not update the administrators' role."
 NEWADMINPW=''
 if ! esapi GET "/_security/user/$ADMIN_USER" | grep -q "\"$ADMIN_USER\""; then
@@ -511,9 +524,9 @@ EOF
 chmod 644 /etc/systemd/system/logstash.service.d/sentora.conf
 # (the rules are checked before they are used)
 LSDATA=$(mktemp -d); chown logstash: "$LSDATA"
-for f in /etc/logstash/conf.d/sentora.conf "$CONF/files/fortigate.conf" "$CONF/files/veeam.conf" "$CONF/files/windows.conf" "$CONF/files/vsphere.conf" "$CONF/files/aruba.conf" "$CONF/files/sflow.conf"; do
+for f in /etc/logstash/conf.d/sentora.conf "$CONF/files/fortigate.conf" "$CONF/files/veeam.conf" "$CONF/files/windows.conf" "$CONF/files/vsphere.conf" "$CONF/files/aruba.conf" "$CONF/files/sflow.conf" "$CONF/files/webfilter.conf"; do
     # (the Windows rules with a test address and files that are there, for the check only)
-    sed -e 's/SENTORA_DC_LIST/"192.0.2.1"/' -e "s#/etc/logstash/sentora/windows/[a-z-]*\.\(crt\|key\)#/etc/logstash/sentora/http_ca.crt#" "$f" > "$LSDATA/check.conf.new"
+    sed -e 's/SENTORA_DC_LIST/"192.0.2.1"/' -e 's/SENTORA_WF_LIST/"192.0.2.1"/' -e "s#/etc/logstash/sentora/\(windows\|webfilter\)/[a-z-]*\.\(crt\|key\)#/etc/logstash/sentora/http_ca.crt#" "$f" > "$LSDATA/check.conf.new"
     install -m 640 -o root -g logstash "$LSDATA/check.conf.new" "$LSDATA/check.conf"; rm -f "$LSDATA/check.conf.new"
     if ! SENTORA_ES_PASSWORD=x runuser -u logstash -- /usr/share/logstash/bin/logstash --path.settings /etc/logstash --path.data "$LSDATA" -t -f "$LSDATA/check.conf" > "$CONF/lstest.log" 2>&1; then
         rm -rf "$LSDATA"
@@ -613,7 +626,7 @@ note "The panel sends its list of websites within the hour; the checks follow wi
 
 ui_step "Alerts for the panel (port 6515: the panel's certificate only)"
 # Elasticsearch: a user that may only read Sentora's logs and the uptime results
-printf '%s' '{"indices":[{"names":["logs-sentora-*","heartbeat-*","logs-veeam-*","logs-fortigate-*","logs-m365-*","logs-windows-*","logs-vsphere-*","logs-aruba-*"],"privileges":["read"]}]}' > "$CONF/files/role-alerts.json"
+printf '%s' '{"indices":[{"names":["logs-sentora-*","heartbeat-*","logs-veeam-*","logs-fortigate-*","logs-m365-*","logs-windows-*","logs-vsphere-*","logs-aruba-*","logs-webfilter*"],"privileges":["read"]}]}' > "$CONF/files/role-alerts.json"
 esapi PUT /_security/role/sentora_alerts_reader "$CONF/files/role-alerts.json" | grep -q '"role"' || die "Could not make the alerts' role."
 [ -s "$CONF/alerts.pw" ] || { pw > "$CONF/alerts.pw"; chmod 600 "$CONF/alerts.pw"; }
 printf '{"password":"%s","roles":["sentora_alerts_reader"],"full_name":"Alerts for the panel (read only)"}' "$(cat "$CONF/alerts.pw")" > "$CONF/files/u.json"
@@ -722,7 +735,7 @@ run systemctl daemon-reload
 # Logstash: Sentora's pipeline plus one per source switched on (and the newest of their settings)
 SENTORA_NO_FW=1 bash /usr/local/lib/sentora-elk/sources.sh refresh || echo "WARNING: the other sources were not set up again (sentora-elk-node sources)"
 on=$(bash /usr/local/lib/sentora-elk/sources.sh sources | awk '$2 == "on" && !seen[$1]++ {printf "%s%s", (n++ ? " " : ""), $1}')
-note "On: ${on:-none}. sentora-elk-node fortigate ADDRESS | veeam ADDRESS | m365 TENANT-ID APP-ID | windows DC-ADDRESS | vsphere VCENTER USER | aruba ADDRESS switch one on."
+note "On: ${on:-none}. sentora-elk-node fortigate ADDRESS | veeam ADDRESS | m365 TENANT-ID APP-ID | windows DC-ADDRESS | vsphere VCENTER USER | aruba ADDRESS | webfilter ADDRESS switch one on."
 
 ui_step "Sentora's dashboards"
 printf '%s' '{"data_view":{"id":"sentora-logs","name":"Sentora logs","title":"logs-sentora-*","timeFieldName":"@timestamp"},"override":true}' > "$CONF/files/dv.json"
@@ -730,7 +743,7 @@ kbapi POST /api/data_views/data_view "$CONF/files/dv.json" | grep -q '"sentora-l
 printf '%s' '{"data_view":{"id":"sentora-uptime","name":"Sentora uptime checks","title":"heartbeat-*","timeFieldName":"@timestamp","runtimeFieldMap":{"sentora.cert_days":{"type":"double","script":{"source":"def f = \"tls.server.x509.not_after\"; if (doc.containsKey(f) && doc[f].size() > 0) { emit((doc[f].value.toInstant().toEpochMilli() - doc[\"@timestamp\"].value.toInstant().toEpochMilli()) / 86400000.0); }"}}}},"override":true}' > "$CONF/files/dv2.json"
 kbapi POST /api/data_views/data_view "$CONF/files/dv2.json" | grep -q '"sentora-uptime"' || die "Kibana refused the uptime data view (see $LOG)."
 # (the other sources' data views, for their dashboards)
-for v in "sentora-fortigate|FortiGate|logs-fortigate-*" "sentora-veeam|Veeam|logs-veeam-*" "sentora-m365|Microsoft 365|logs-m365-*" "sentora-shop|Online store|sentora-shop" "sentora-windows|Active Directory|logs-windows-*" "sentora-vsphere|VMware vSphere|logs-vsphere-*" "sentora-aruba|Aruba|logs-aruba-*" "sentora-sflow|Network flows (sFlow)|logs-sflow-*" "sentora-all|Everything (panel, FortiGate, Microsoft 365)|logs-sentora-*,logs-fortigate-*,logs-m365-*"; do
+for v in "sentora-fortigate|FortiGate|logs-fortigate-*" "sentora-veeam|Veeam|logs-veeam-*" "sentora-m365|Microsoft 365|logs-m365-*" "sentora-shop|Online store|sentora-shop" "sentora-windows|Active Directory|logs-windows-*" "sentora-vsphere|VMware vSphere|logs-vsphere-*" "sentora-aruba|Aruba|logs-aruba-*" "sentora-sflow|Network flows (sFlow)|logs-sflow-*" "sentora-webfilter|Web filter|logs-webfilter*" "sentora-all|Everything (panel, FortiGate, Microsoft 365)|logs-sentora-*,logs-fortigate-*,logs-m365-*"; do
     IFS='|' read -r dvid dvname dvpat <<< "$v"
     printf '{"data_view":{"id":"%s","name":"%s","title":"%s","timeFieldName":"@timestamp"},"override":true}' "$dvid" "$dvname" "$dvpat" > "$CONF/files/dv3.json"
     kbapi POST /api/data_views/data_view "$CONF/files/dv3.json" | grep -q "\"$dvid\"" || die "Kibana refused the data view $dvid (see $LOG)."
@@ -741,7 +754,7 @@ out=$(curl -sS --cacert "$CONF/ca.crt" --resolve "$NODE_CN:443:127.0.0.1" -u "el
     -X POST "https://$NODE_CN/api/kibana/settings" --data-binary "@$CONF/files/ui.json")
 printf '%s' "$out" | grep -q '"defaultRoute"' || echo "WARNING: Kibana did not take its start page and theme: ${out:0:200}"
 n=0
-for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-wan sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do
+for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-wan sentora-webfilter sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do
     get "kibana/dashboards/$d.json" "$CONF/files/$d.json" || die "Could not get the dashboard $d."
     out=$(kbapi PUT "/api/dashboards/$d" "$CONF/files/$d.json")
     if printf '%s' "$out" | grep -q "\"id\":\"$d\""; then n=$((n + 1)); else echo "WARNING: Kibana refused the dashboard $d: ${out:0:300}"; fi
@@ -785,7 +798,7 @@ cat > /usr/local/sbin/sentora-elk-node <<'TOOL_EOF'
 #   sentora-elk-node alerts            check for alerts now and show them (the panel fetches them every 5 minutes)
 #   sentora-elk-node alerts settings   the alerts' limits and this company's lists (countries, watched groups and accounts...)
 #   sentora-elk-node alerts set NAME VALUE...   change one, e.g. alerts set countries US IN (no value: empty, that check off)
-#   sentora-elk-node fortigate ADDRESS | veeam ADDRESS | veeam-api ADDRESS USER | m365 TENANT APP | windows DC-ADDRESS | vsphere VCENTER USER | aruba ADDRESS [udp] | aruba-api CONTROLLER USER | switches add GROUP ADDRESS... | sflow on ADDRESS... | sources   other sources (also: SOURCE off)
+#   sentora-elk-node fortigate ADDRESS | veeam ADDRESS | veeam-api ADDRESS USER | m365 TENANT APP | windows DC-ADDRESS | vsphere VCENTER USER | aruba ADDRESS [udp] | aruba-api CONTROLLER USER | switches add GROUP ADDRESS... | sflow on ADDRESS... | webfilter ADDRESS | sources   other sources (also: SOURCE off)
 #   sentora-elk-node dashboard install FILE.ndjson|https://.. [NAME] | list | remove NAME   a Kibana export someone made
 #                                      (dashboards and what they show only; never alerts or connectors)
 #   sentora-elk-node viewer add NAME | password NAME | remove NAME | list   view-only Kibana logins (a kiosk, a
@@ -839,6 +852,7 @@ except Exception: print("Stored:        nothing yet")'
         if [ -s $C/sources/fortigate ]; then while read -r d _; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6516"); done < $C/sources/fortigate; fi
         [ -s $C/sources/veeam ] && want+=("$(cat $C/sources/veeam) 6517")
         if [ -s $C/sources/windows ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6518"); done < $C/sources/windows; fi
+        if [ -s $C/sources/webfilter ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6520"); done < $C/sources/webfilter; fi
         # (Aruba: each device on 6519, over TLS, or UDP for one that can not do TLS)
         if [ -s $C/sources/sflow ]; then while read -r d _; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6343/udp"); done < $C/sources/sflow; fi
         if [ -s $C/sources/aruba ]; then while read -r d how _; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && { [ "$how" = udp ] && want+=("$d 6519/udp" "$d 514/udp") || want+=("$d 6519"); }; done < $C/sources/aruba; fi
@@ -891,7 +905,7 @@ except Exception: print("Stored:        nothing yet")'
     monitors)
         # the panel's list of websites (kept by Logstash) -> Heartbeat's checks, its DNS and hosts (see monitors.py)
         python3 -I /usr/local/lib/sentora-elk/monitors.py ;;
-    fortigate|veeam|veeam-api|m365|windows|vsphere|aruba|aruba-api|switches|sflow|sources) exec bash /usr/local/lib/sentora-elk/sources.sh "$@" ;;
+    fortigate|veeam|veeam-api|m365|windows|vsphere|aruba|aruba-api|switches|sflow|webfilter|sources) exec bash /usr/local/lib/sentora-elk/sources.sh "$@" ;;
     viewer)
         # view-only Kibana logins: Kibana's own read privilege on everything (dashboards, Discover, maps) and
         # Elasticsearch's read on the logs; nothing can be changed, made or deleted with them
@@ -905,7 +919,7 @@ except Exception: print("Stored:        nothing yet")'
             list) ;;
             *) echo "sentora-elk-node viewer add NAME | password NAME | remove NAME | list"; exit 2 ;;
         esac
-        printf '%s' '{"elasticsearch":{"cluster":[],"indices":[{"names":["logs-sentora-*","heartbeat-*","logs-fortigate-*","logs-veeam-*","logs-m365-*","logs-windows-*","logs-vsphere-*","logs-aruba-*","logs-sflow-*","sentora-shop"],"privileges":["read","view_index_metadata"]}]},"kibana":[{"base":["read"],"feature":{},"spaces":["*"]}]}' > $C/files/role-viewer.json
+        printf '%s' '{"elasticsearch":{"cluster":[],"indices":[{"names":["logs-sentora-*","heartbeat-*","logs-fortigate-*","logs-veeam-*","logs-m365-*","logs-windows-*","logs-vsphere-*","logs-aruba-*","logs-sflow-*","logs-webfilter*","sentora-shop"],"privileges":["read","view_index_metadata"]}]},"kibana":[{"base":["read"],"feature":{},"spaces":["*"]}]}' > $C/files/role-viewer.json
         code=$(kb -o /dev/null -w '%{http_code}' -X PUT https://sentora-elk-node/api/security/role/sentora_viewer --data-binary @$C/files/role-viewer.json)
         [ "$code" = 204 ] || [ "$code" = 200 ] || { echo "Kibana refused the viewers' role (HTTP $code): is Kibana running?"; exit 1; }
         isviewer() { es "https://127.0.0.1:9200/_security/user/$1" 2> /dev/null | python3 -I -c 'import json,sys

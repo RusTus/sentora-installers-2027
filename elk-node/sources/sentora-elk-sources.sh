@@ -31,6 +31,10 @@
 #                                        for each controller): access points, radios (channel, how busy, noise), each
 #                                        phone's signal and retries
 #   sentora-elk-node aruba-api off [ADDRESS]   stop reading that controller (or all of them)
+#   sentora-elk-node webfilter ADDRESS   the web filter (its SIEM export, ECS over TLS on 6520, from ADDRESS only): reads
+#                                        the filter's certificate request (CSR), signs it for that address and prints the
+#                                        certificate and this node's authority to paste into the filter
+#   sentora-elk-node webfilter off [ADDRESS]   stop taking that web filter (or all of them)
 #   sentora-elk-node SOURCE off          stop taking it (what came in stays until the keeping time ends)
 #   sentora-elk-node sources             what is on, and when each last sent something
 #
@@ -82,6 +86,18 @@ pipelines() {
         else
             rm -f /etc/logstash/sources.d/windows.conf
         fi
+        if [ -s "$SRC/webfilter" ] && [ -f "$C/files/webfilter.conf" ]; then
+            webfilter_certs
+            # (the web filters' addresses are written into the pipeline's check)
+            list=$(grep -E '^[0-9a-fA-F:.]+$' "$SRC/webfilter" | sed 's/.*/"&"/' | paste -sd, -)
+            sed "s/SENTORA_WF_LIST/$list/" "$C/files/webfilter.conf" > /etc/logstash/sources.d/webfilter.conf.new
+            chown root:logstash /etc/logstash/sources.d/webfilter.conf.new; chmod 640 /etc/logstash/sources.d/webfilter.conf.new
+            mv /etc/logstash/sources.d/webfilter.conf.new /etc/logstash/sources.d/webfilter.conf
+            echo "- pipeline.id: webfilter"
+            echo "  path.config: \"/etc/logstash/sources.d/webfilter.conf\""
+        else
+            rm -f /etc/logstash/sources.d/webfilter.conf
+        fi
         for s in fortigate veeam vsphere aruba sflow; do
             if [ -s "$SRC/$s" ] && [ -f "$C/files/$s.conf" ]; then
                 install -m 640 -o root -g logstash "$C/files/$s.conf" "/etc/logstash/sources.d/$s.conf"
@@ -109,6 +125,21 @@ windows_certs() {
     cat $C/web.crt $C/ca.crt > "$d/node.crt.new"; install -m 640 -o root -g logstash "$d/node.crt.new" "$d/node.crt"; rm -f "$d/node.crt.new"
     openssl pkcs8 -topk8 -nocrypt -in $C/web.key -out "$d/node.key.new" && install -m 640 -o root -g logstash "$d/node.key.new" "$d/node.key"; rm -f "$d/node.key.new"
     install -m 640 -o root -g logstash "$SRC/windows-ca.crt" "$d/dc-ca.crt"
+}
+
+# the web filters' own authority (it signs only their certificates) and what Logstash needs for port 6520
+webfilter_ca() {
+    [ -s "$SRC/webfilter-ca.crt" ] && return 0
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout "$SRC/webfilter-ca.key" -out "$SRC/webfilter-ca.crt" \
+        -subj "/CN=Sentora Elk node: web filters" -days 7300 -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -addext subjectKeyIdentifier=hash 2> /dev/null
+}
+webfilter_certs() {
+    local d=/etc/logstash/sentora/webfilter
+    mkdir -p "$d"; chown root:logstash "$d"; chmod 750 "$d"
+    # (the node shows the certificate with its addresses: the filter checks the address it connects to)
+    cat $C/web.crt $C/ca.crt > "$d/node.crt.new"; install -m 640 -o root -g logstash "$d/node.crt.new" "$d/node.crt"; rm -f "$d/node.crt.new"
+    openssl pkcs8 -topk8 -nocrypt -in $C/web.key -out "$d/node.key.new" && install -m 640 -o root -g logstash "$d/node.key.new" "$d/node.key"; rm -f "$d/node.key.new"
+    install -m 640 -o root -g logstash "$SRC/webfilter-ca.crt" "$d/wf-ca.crt"
 }
 
 # rsyslog: TLS inputs for the syslog sources that are on (and nothing when none is)
@@ -262,7 +293,7 @@ UNIT_EOF
 # which sources are on, for the alerts service (the panel shows it): on or off only, no addresses
 publish() {
     local s out='{'
-    for s in fortigate veeam m365 windows vsphere aruba sflow; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
+    for s in fortigate veeam m365 windows vsphere aruba sflow webfilter; do [ -s "$SRC/$s" ] && out="$out\"$s\": \"on\", " || out="$out\"$s\": \"off\", "; done
     out="${out%, }}"
     [ -d /etc/sentora-elk-alerts ] && { printf '%s\n' "$out" > /etc/sentora-elk-alerts/sources.json; chown root:sentora-elk-alerts /etc/sentora-elk-alerts/sources.json; chmod 640 /etc/sentora-elk-alerts/sources.json; }
 }
@@ -444,6 +475,54 @@ case "${1:-sources}" in
         say "  (it looks for winlogbeat.exe in C:\\winlogbeat; another folder: add -Folder 'D:\\path')"
         say "It sets Winlogbeat up for this node, starts its service, checks the connection and shows which audit settings are off."
         say "Then: sentora-elk-node sources" ;;
+    webfilter)
+        a=${2:-}
+        if [ "$a" = off ]; then
+            b=${3:-}
+            if [ -n "$b" ]; then grep -vxF "$b" "$SRC/webfilter" > "$SRC/webfilter.new" 2> /dev/null; mv "$SRC/webfilter.new" "$SRC/webfilter"; rm -f "$SRC/wf-$b.crt"
+            else rm -f "$SRC/webfilter" "$SRC"/wf-*.crt; fi
+            [ -s "$SRC/webfilter" ] || rm -f "$SRC/webfilter"
+            apply; say "The web filter${b:+ $b} is no longer taken."; exit 0
+        fi
+        ip_ok "$a" || { say "sentora-elk-node webfilter ADDRESS [CSR-FILE]   (the web filter's address as this node sees it; its certificate request from a file, or pasted)"; exit 2; }
+        f=${3:-}
+        if [ -n "$f" ]; then
+            [ -f "$f" ] && [ "$(stat -c %s "$f")" -le 20000 ] || { say "No certificate request in $f."; exit 2; }
+            csr=$(cat "$f")
+        else
+            [ -t 0 ] && say "Paste the web filter's certificate request (from its SIEM settings: -----BEGIN CERTIFICATE REQUEST----- to the END line):"
+            csr=$(sed -n '/-----BEGIN CERTIFICATE REQUEST-----/,/-----END CERTIFICATE REQUEST-----/{p;/-----END CERTIFICATE REQUEST-----/q}' | head -c 20000)
+        fi
+        tmp=$(mktemp -d); printf '%s\n' "$csr" | sed -n '/-----BEGIN CERTIFICATE REQUEST-----/,/-----END CERTIFICATE REQUEST-----/p' > "$tmp/wf.csr"
+        # (a real request, signed by its own key; an EC key (P-256 or P-384) or RSA of 2048 bits or more)
+        openssl req -in "$tmp/wf.csr" -noout -verify > /dev/null 2>&1 || { rm -rf "$tmp"; say "That is not a valid certificate request."; exit 2; }
+        kt=$(openssl req -in "$tmp/wf.csr" -noout -text 2> /dev/null)
+        if printf '%s' "$kt" | grep -q 'id-ecPublicKey'; then
+            printf '%s' "$kt" | grep -qE 'NIST CURVE: P-(256|384)|prime256v1|secp384r1' || { rm -rf "$tmp"; say "The request's key must be P-256 or P-384."; exit 2; }
+        elif printf '%s' "$kt" | grep -q 'rsaEncryption'; then
+            bits=$(printf '%s' "$kt" | sed -n 's/.*Public-Key: (\([0-9]*\) bit).*/\1/p' | head -1)
+            [ "${bits:-0}" -ge 2048 ] || { rm -rf "$tmp"; say "The request's RSA key is too short (2048 bits at least)."; exit 2; }
+        else rm -rf "$tmp"; say "The request's key must be EC (P-256, P-384) or RSA."; exit 2; fi
+        webfilter_ca || { rm -rf "$tmp"; say "Could not make the web filters' authority."; exit 1; }
+        # (whatever name the request asks for, the certificate is named after the address: Logstash checks both)
+        printf 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > "$tmp/wf.ext"
+        openssl x509 -req -in "$tmp/wf.csr" -CA "$SRC/webfilter-ca.crt" -CAkey "$SRC/webfilter-ca.key" -CAcreateserial -out "$SRC/wf-$a.crt" -days 825 \
+            -extfile "$tmp/wf.ext" -subj "/CN=sentora-wf-$a" 2> /dev/null || { rm -rf "$tmp"; say "Could not sign the request."; exit 1; }
+        rm -rf "$tmp"
+        touch "$SRC/webfilter"; grep -qxF "$a" "$SRC/webfilter" || echo "$a" >> "$SRC/webfilter"; chmod 600 "$SRC/webfilter"
+        apply || exit 1
+        me=$(hostname -I 2> /dev/null | awk '{print $1}')
+        say "The node takes the web filter $a on port 6520 (TLS both ways, its certificate only, from that address only)."
+        say ""
+        say "In the web filter's SIEM settings: server $me, port 6520, TLS, format ECS; then paste these two:"
+        say ""
+        say "1. Its certificate (signed now, for 825 days; run this again with a new request before then):"
+        cat "$SRC/wf-$a.crt"
+        say ""
+        say "2. The node's authority (the CA field: the filter then trusts only this node):"
+        cat $C/ca.crt
+        say ""
+        say "Then: sentora-elk-node sources   (the web filter and when it last sent something)" ;;
     vsphere)
         a=${2:-}; u=${3:-}
         if [ "$a" = off ]; then
@@ -776,11 +855,19 @@ print(json.dumps({"controllers": l}))' "$a" "$u" "$fp" || exit 1
         if [ -s "$SRC/aruba-api" ]; then
             while read -r a _; do [ -n "$a" ] && printf '%-10s on (%s)   access points, radios and clients, read every 5 minutes\n' "aruba-api" "$a"; done < "$SRC/aruba-api"
         else printf '%-10s off\n' "aruba-api"; fi
+        if [ -s "$SRC/webfilter" ]; then
+            while read -r d; do
+                [ -n "$d" ] || continue
+                last=$(es "https://127.0.0.1:9200/logs-webfilter*/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" -d "{\"query\":{\"term\":{\"observer.ip\":\"$d\"}}}" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
+                until=$(openssl x509 -in "$SRC/wf-$d.crt" -noout -enddate 2> /dev/null | cut -d= -f2)
+                printf '%-10s on (%s)   last: %s   certificate until: %s\n' "webfilter" "$d" "${last:-nothing yet}" "${until:-?}"
+            done < "$SRC/webfilter"
+        else printf '%-10s off\n' "webfilter"; fi
         if [ -s "$SRC/sflow" ]; then
             while read -r a _; do [ -n "$a" ] && printf '%-10s on (%s)   last sample: %s\n' "sflow" "$a" "$(sflow_last "$a")"; done < "$SRC/sflow"
         else printf '%-10s off\n' "sflow"; fi ;;
     refresh)
         # (the installer's --update: the newest pipelines and settings for what is on)
         apply > /dev/null ;;
-    *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

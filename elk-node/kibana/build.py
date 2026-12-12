@@ -444,7 +444,7 @@ BOARDS["sentora-speed"] = build("sentora-speed", "Website speed", [
 SOURCES = [("sentora-today", "Today"), ("sentora-week", "Week"), ("sentora-flows", "Flows"), ("sentora-serverwall", "Server wall"), ("sentora-backupwall", "Backup wall"),
            ("sentora-netwall", "Network wall"), ("sentora-secwall", "Security wall"), ("sentora-m365wall", "Microsoft 365 wall"), ("sentora-saleswall", "Sales wall"), ("sentora-adwall", "AD wall"), ("sentora-vswall", "vSphere wall"),
            ("sentora-overview", "Panel: Overview"), ("sentora-attackers", "Attackers"),
-           ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"), ("sentora-blocked", "FortiGate: blocked"), ("sentora-wan", "Internet lines"),
+           ("sentora-fortigate", "FortiGate: web"), ("sentora-vpn", "FortiGate: VPN"), ("sentora-threats", "FortiGate: threats"), ("sentora-blocked", "FortiGate: blocked"), ("sentora-wan", "Internet lines"), ("sentora-webfilter", "Web filter"),
            ("sentora-internet", "Internet use"), ("sentora-veeam", "Veeam backups"), ("sentora-coverage", "Backup coverage"),
            ("sentora-ad", "Active Directory"), ("sentora-vsphere", "vSphere"), ("sentora-wifiwall", "Wi-Fi wall"), ("sentora-wifi", "Wi-Fi"), ("sentora-wifihealth", "Wi-Fi health"),
            ("sentora-switches", "Switches"), ("sentora-m365", "Microsoft 365"), ("sentora-shop", "Online store"), ("sentora-funnel", "Store funnel")]
@@ -1251,6 +1251,43 @@ BOARDS["sentora-wan"] = build_src("sentora-wan", "FortiGate: internet lines", [
                   "set sla-fail-log-period 60. An alert comes when a line loses 5% or more over 15 minutes (alerts set wan_loss_pct)."))],
 ])
 BOARDS["sentora-wan"]["time_range"] = {"from": "now-24h", "to": "now"}
+
+# The web filter (its SIEM export, sentora-elk-node webfilter): the relay (filtering or letting all through), its services
+# and their open files, network cards, intrusion alerts, virus hits, new devices, blocked lookups and its own load. The
+# lookups let through (14 days) and connections (7 days) are in their own streams, under the same data view.
+WF = {"type": "data_view_reference", "ref_id": "sentora-webfilter"}
+WFK = lambda k: 'webfilter.kind : "%s"' % k
+NAMES.update({"cynthology.guard.reason": "Reason", "service.name": "Service", "cynthology.nic.interface": "Interface", "cynthology.av.threat": "Threat",
+              "rule.name": "Rule", "webfilter.dns.base": "Domain", "dns.question.name": "Name", "host.hostname": "Name", "source.mac": "MAC",
+              "cynthology.device.vendor": "Maker", "rule.category": "Category", "observer.hostname": "Web filter", "event.action": "What"})
+BOARDS["sentora-webfilter"] = build_src("sentora-webfilter", "Web filter", [
+    [(8, 6, tile("Relay switches, 24 hours", WF, WFK("guard") + DAY, {"operation": "count"}, LOW(1, 3))),
+     (8, 6, tile("Service crashes and errors, 24 hours", WF, WFK("service") + ' and event.action : ("crash" or "error")' + DAY, {"operation": "count"}, LOW(1, 5))),
+     (8, 6, tile("Intrusion alerts (severity 1-2), 24 hours", WF, WFK("ids") + " and event.severity <= 2" + DAY, {"operation": "count"}, LOW(1, 10))),
+     (8, 6, tile("Viruses stopped, 24 hours", WF, WFK("av") + DAY, {"operation": "count"}, LOW(1, 5))),
+     (8, 6, tile("New devices, 24 hours", WF, WFK("device") + DAY, {"operation": "count"}, {"type": "static", "color": BLUE})),
+     (8, 6, tile("Lookups, 24 hours", WF, WFK("dns") + DAY, {"operation": "count"}, {"type": "static", "color": BLUE}))],
+    [(24, 12, counts("Relay: filtering (inline) or letting all through (bypass)", WF, WFK("guard"), ["event.action", "cynthology.guard.reason"], 10)),
+     (24, 12, overtime("CPU, memory and disk (%, average)", WF, WFK("stats"), [{"operation": "average", "field": "cynthology.stats.cpu_pct", "label": "CPU %", "format": D1},
+                                                                       {"operation": "average", "field": "cynthology.stats.mem_pct", "label": "Memory %", "format": D1},
+                                                                       {"operation": "average", "field": "cynthology.stats.disk_pct", "label": "Disk %", "format": D1}]))],
+    [(24, 12, lastd("Services: open files now (of their limit)", WF, WFK("service") + ' and event.action : "open-files"',
+                    [("cynthology.service.open_files", "Open", None), ("cynthology.service.open_files_limit", "Limit", None)], ["service.name"], 20)),
+     (24, 12, counts("Services: starts, stops, crashes, errors", WF, WFK("service") + ' and not event.action : "open-files"', ["service.name", "event.action"], 20))],
+    [(24, 12, counts("Intrusion alerts by rule (severity 1 is the highest)", WF, WFK("ids"), ["rule.name", "source.ip"], 20)),
+     (24, 12, counts("Network cards: links up and down, resets", WF, WFK("nic"), ["cynthology.nic.interface", "event.action"], 20))],
+    [(24, 12, counts("Viruses stopped", WF, WFK("av"), ["cynthology.av.threat", "source.ip"], 20)),
+     (24, 12, counts("New devices", WF, WFK("device"), ["source.mac", "host.hostname"], 30, "Seen"))],
+    [(24, 12, counts("Blocked lookups by category", WF, WFK("dns") + " and webfilter.blocked : true", ["rule.category", "webfilter.dns.base"], 20)),
+     (24, 12, counts("Random-looking names and newly registered domains, by device", WF,
+                     WFK("dns") + " and (webfilter.dns.random : true or webfilter.dns.newly : true)", ["source.ip", "webfilter.dns.base"], 20))],
+    [(48, 12, overtime("Lookups over time: let through and blocked", WF, WFK("dns"), [{"operation": "count", "label": "Lookups"}], "webfilter.blocked", 2))],
+    [(48, 3, note("From the web filter's SIEM export (sentora-elk-node webfilter ADDRESS). Lookups let through are kept 14 days, connections 7 days, "
+                  "the rest as long as the logs. Alerts: the relay switching more than twice an hour, a service crashing or out of open files, "
+                  "a severity 1 intrusion alert with one of your own devices, a device looking up many random names under one domain or several "
+                  "newly registered domains, and the filter gone quiet."))],
+])
+BOARDS["sentora-webfilter"]["time_range"] = {"from": "now-24h", "to": "now"}
 
 BOARDS["sentora-wifi"] = build_src("sentora-wifi", "Wi-Fi", [
     [(8, 6, tile("On the Wi-Fi now", ARU, CLI + NOW10, UNIQ("client.mac"), {"type": "static", "color": BLUE})),

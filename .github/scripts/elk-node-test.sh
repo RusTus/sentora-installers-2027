@@ -133,7 +133,7 @@ for _ in $(seq 1 40); do curl -sk -o /dev/null -w '%{http_code}' "https://$IP/lo
 echo | openssl s_client -connect "$IP:443" -CAfile "$W/node-ca.crt" -verify_return_error > /dev/null 2>&1 && ok "Kibana's certificate is signed by the node's own authority" || bad "Kibana's certificate is not the node's"
 KB() { local p=$1; shift; curl -sk -u "sentora-admin:$ADMINPW" -H 'elastic-api-version: 2023-10-31' "$@" "https://$IP$p"; }
 D=$(KB '/api/dashboards?per_page=50')
-for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-wan sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
+for d in sentora-overview sentora-worldmap sentora-uptime sentora-websites sentora-mail sentora-delivery sentora-security sentora-firewall sentora-panel sentora-health sentora-speed sentora-fortigate sentora-vpn sentora-threats sentora-blocked sentora-wan sentora-webfilter sentora-veeam sentora-m365 sentora-shop sentora-today sentora-funnel sentora-attackers sentora-internet sentora-coverage sentora-backupwall sentora-serverwall sentora-netwall sentora-m365wall sentora-secwall sentora-saleswall sentora-week sentora-flows sentora-adwall sentora-ad sentora-vswall sentora-vsphere sentora-wifi sentora-wifihealth sentora-wifiwall sentora-switches sentora-zgod; do echo "$D" | grep -q "\"id\":\"$d\"" && ok "dashboard $d" || bad "dashboard $d missing"; done
 KB '/api/saved_objects/dashboard/sentora-worldmap' | grep -q 'sentora-world-map' && ok "the world map is on its dashboard" || bad "the world map is not on the World map dashboard"
 [ "$(KB '/api/saved_objects/dashboard/sentora-flows' | grep -o '"id":"sentora-flow-[a-z]*"' | sort -u | wc -l)" = 5 ] && ok "the five flow charts are on the Flows dashboard" || bad "the flow charts are not on the Flows dashboard"
 KB '/api/saved_objects/visualization/sentora-flow-attacks' | grep -q 'vega.github.io/schema' && ok "the flow charts are Vega charts" || bad "the attacks flow chart is not a Vega chart"
@@ -476,6 +476,59 @@ grep -q "audit policy of dc01 was changed" "$OUT/ad-alerts.txt" && grep -q "Remo
 fbsend wrongip "$W/dcx.crt" "$W/dcx.key"; fbsend other "$W/other.crt" "$W/other.key"
 sleep 30; docker rm -f elk-fb-wrongip elk-fb-other > /dev/null 2>&1; es -X POST 'https://127.0.0.1:9200/logs-windows-*/_refresh' > /dev/null 2>&1
 [ "$(cnt 'logs-windows-*' '{"query":{"match_all":{}}}')" = 24 ] && ok "6518 takes nothing with another address's or another authority's certificate" || bad "6518 took events it should not have"
+# The web filter: its SIEM export on 6520 (TLS both ways); the runner plays the filter: its own key and request, signed by the node
+say "Web filter (sentora-elk-node webfilter: the filter's request signed, its events on 6520)"
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$W/wf.key" -out "$W/wf.csr" -subj "/CN=hemwebfilter" 2> /dev/null
+echo "not a request" | docker exec -i "$NAME" sentora-elk-node webfilter "$GW" > "$OUT/wf-junk.txt" 2>&1 && bad "webfilter took a non-request" || true
+openssl req -newkey rsa:1024 -nodes -keyout "$W/wf-short.key" -out "$W/wf-short.csr" -subj "/CN=x" 2> /dev/null
+docker exec -i "$NAME" sentora-elk-node webfilter "$GW" < "$W/wf-short.csr" > "$OUT/wf-short.txt" 2>&1 && bad "webfilter signed a 1024-bit RSA key" || true
+grep -q "not a valid certificate request" "$OUT/wf-junk.txt" && grep -q "too short" "$OUT/wf-short.txt" && ! in_box 'test -s /etc/sentora-elk/sources/webfilter' \
+    && ok "webfilter refuses a non-request and a short key, and switches nothing on" || bad "webfilter refusals: $(cat "$OUT/wf-junk.txt" "$OUT/wf-short.txt" | head -4)"
+docker exec -i "$NAME" sentora-elk-node webfilter "$GW" < "$W/wf.csr" > "$OUT/wf-on.txt" 2>&1
+awk '/BEGIN CERTIFICATE/ {n++} n == 1 {print} /END CERTIFICATE/ && n == 1 {exit}' "$OUT/wf-on.txt" > "$W/wf.crt"
+openssl x509 -in "$W/wf.crt" -noout -subject 2> /dev/null | grep -q "CN *= *sentora-wf-$GW" && openssl verify -CAfile <(in_box 'cat /etc/sentora-elk/sources/webfilter-ca.crt') -purpose sslclient "$W/wf.crt" > /dev/null 2>&1 \
+    && [ "$(openssl x509 -in "$W/wf.crt" -noout -pubkey | sha256sum)" = "$(openssl pkey -in "$W/wf.key" -pubout | sha256sum)" ] && grep -q "port 6520" "$OUT/wf-on.txt" \
+    && ok "webfilter: the request is signed for that address (its own key kept), with the node's authority shown" || bad "webfilter on: $(head -5 "$OUT/wf-on.txt")"
+fw_has 6520 "$GW" && ok "the firewall lets only that web filter reach 6520" || bad "no 6520 rule for $GW"
+for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6520 "' && break; sleep 3; done
+python3 -I "$REPO/tests/elk/wfsend.py" "$IP" 6520 "$W/node-ca.crt" "$W/wf.crt" "$W/wf.key" "$IP" > "$OUT/wf-send.txt" 2>&1
+n=$(waitcnt 'logs-webfilter*' '{"query":{"match_all":{}}}' 66)
+[ "$n" = 66 ] && ok "the web filter's 66 events arrived (checking the node's certificate by its address)" || bad "web filter events: $n of 66 ($(cat "$OUT/wf-send.txt"))"
+[ "$(cnt 'logs-webfilter.dns-*' '{"query":{"match_all":{}}}')" = 43 ] && [ "$(cnt 'logs-webfilter.flows-*' '{"query":{"match_all":{}}}')" = 1 ] && [ "$(cnt 'logs-webfilter-default' '{"query":{"match_all":{}}}')" = 22 ] \
+    && ok "lookups let through, connections and the rest each in their own stream" || bad "web filter streams: $(es "'https://127.0.0.1:9200/_cat/indices/.ds-logs-webfilter*?h=index,docs.count'")"
+es 'https://127.0.0.1:9200/logs-webfilter.dns-default/_settings' | grep -q '"name":"sentora-webdns"' && es 'https://127.0.0.1:9200/logs-webfilter.flows-default/_settings' | grep -q '"name":"sentora-webflows"' \
+    && es 'https://127.0.0.1:9200/_ilm/policy/sentora-webdns' | grep -q '"min_age":"14d"' && es 'https://127.0.0.1:9200/_ilm/policy/sentora-webflows' | grep -q '"min_age":"7d"' \
+    && ok "lookups are kept 14 days, connections 7" || bad "web filter keeping times"
+[ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"message":"routing attempt"}}]}}}')" = 1 ] && [ "$(cnt 'logs-sentora-*' '{"query":{"match_phrase":{"message":"routing attempt"}}}')" = 0 ] \
+    && ok "a line can not choose where it is stored" || bad "a web filter line went elsewhere"
+[ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"webfilter.dns.random":true}},{"term":{"webfilter.dns.base":"tunnel-test.example"}}]}}}')" = 40 ] \
+    && [ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"webfilter.dns.random":true}}]}}}')" = 40 ] \
+    && [ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"webfilter.dns.base":"example.co.uk"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"webfilter.dns.newly":true}}]}}}')" = 5 ] \
+    && ok "lookups: the registered domain, random-looking names and newly registered domains marked" || bad "web filter lookups: $(es "'https://127.0.0.1:9200/logs-webfilter*/_search?size=0' -d '{\"aggs\":{\"b\":{\"terms\":{\"field\":\"webfilter.dns.base\"}}}}'")"
+[ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"webfilter.kind":"guard"}},{"term":{"cynthology.guard.hold":30}},{"term":{"observer.ip":"'"$GW"'"}}]}}}')" = 3 ] \
+    && [ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"term":{"source.mac":"02-11-22-33-44-55"}},{"term":{"cynthology.device.vendor":"Example Corp"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-webfilter*' '{"query":{"bool":{"filter":[{"range":{"cynthology.stats.cpu_pct":{"gt":12.4,"lt":12.6}}}]}}}')" = 1 ] \
+    && ok "relay switches, new devices and stats with their fields" || bad "web filter fields: $(es "'https://127.0.0.1:9200/logs-webfilter-default/_search?size=2'" | head -c 600)"
+# (no certificate; and one of the filters' own authority made for another address)
+python3 -I "$REPO/tests/elk/wfsend.py" "$IP" 6520 "$W/node-ca.crt" - - > /dev/null 2>&1
+in_box 'cd /root && openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout wfx.key -out wfx.csr -subj /CN=sentora-wf-192.0.2.77 2> /dev/null && printf "extendedKeyUsage=clientAuth\n" > wfx.ext && openssl x509 -req -in wfx.csr -CA /etc/sentora-elk/sources/webfilter-ca.crt -CAkey /etc/sentora-elk/sources/webfilter-ca.key -CAcreateserial -out wfx.crt -days 2 -extfile wfx.ext 2> /dev/null'
+in_box 'cat /root/wfx.crt' > "$W/wfx.crt"; in_box 'cat /root/wfx.key' > "$W/wfx.key"
+python3 -I "$REPO/tests/elk/wfsend.py" "$IP" 6520 "$W/node-ca.crt" "$W/wfx.crt" "$W/wfx.key" > /dev/null 2>&1
+python3 -I "$REPO/tests/elk/wfsend.py" "$IP" 6520 "$W/node-ca.crt" "$W/other.crt" "$W/other.key" > /dev/null 2>&1
+sleep 15; es -X POST 'https://127.0.0.1:9200/logs-webfilter*/_refresh' > /dev/null 2>&1
+[ "$(cnt 'logs-webfilter*' '{"query":{"match_all":{}}}')" = 66 ] && ok "6520 takes nothing without the filter's certificate, or with another address's" || bad "6520 took events it should not have"
+in_box 'sentora-elk-node alerts' > "$OUT/wf-alerts.txt" 2>&1
+grep -q "switched its relay 3 times in an hour" "$OUT/wf-alerts.txt" && grep -q "wsa-proxy crashed" "$OUT/wf-alerts.txt" && grep -q "wsa-dns ran out of open files" "$OUT/wf-alerts.txt" \
+    && grep -q "wsa-dns has 950 of 1024 files open" "$OUT/wf-alerts.txt" \
+    && ok "web filter alerts: the relay switching, a crash, out of open files, close to the limit" || bad "web filter alerts: $(grep -i -e "web filter" "$OUT/wf-alerts.txt" | head -5)"
+grep -q "Intrusion alert: ET MALWARE Test beacon (172.16.5.20)" "$OUT/wf-alerts.txt" && ! grep -q "ET INFO Test info" "$OUT/wf-alerts.txt" \
+    && grep -q "172.16.5.66 looked up 40 random names under tunnel-test.example" "$OUT/wf-alerts.txt" && grep -q "172.16.5.31 looked up 5 newly registered domains" "$OUT/wf-alerts.txt" \
+    && ok "web filter alerts: a severity 1 intrusion alert with an own device, a DNS tunnel, newly registered domains" || bad "web filter alerts: $(grep -i -e intrusion -e "looked up" "$OUT/wf-alerts.txt" | head -5)"
+in_box 'sentora-elk-node sources' | grep -q "^webfilter  *on ($GW)   last: 20.*certificate until: " && ok "sentora-elk-node sources lists the web filter with its last event and certificate" || bad "sources has no webfilter line"
+in_box "sentora-elk-node webfilter off $GW" > /dev/null 2>&1; sleep 3
+! fw_has 6520 "$GW" && ! in_box 'test -e /etc/logstash/sources.d/webfilter.conf' && in_box 'sentora-elk-node sources' | grep -q '^webfilter  *off' \
+    && ok "webfilter off: the port closed, the pipeline gone" || bad "webfilter off left it open"
 # VMware vCenter: Metricbeat on the node reads it (VMware's own simulator, vcsim, stands in: 4 hosts, 12 VMs, 2 datastores)
 docker rm -f elk-vcsim > /dev/null 2>&1
 docker run -d --name elk-vcsim vmware/vcsim:latest -l 0.0.0.0:443 -cluster 1 -host 3 -vm 6 -ds 2 > /dev/null

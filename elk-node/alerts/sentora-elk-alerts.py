@@ -59,7 +59,12 @@ LIMITS = {
     "vpn_new_days": 30,      # VPN: a country (or address) not used by that person in this many days counts as new
     "vpn_dormant_days": 90,  # VPN: a person with no VPN login for this long (or ever) who logs in
     "vpn_guess_fails": 5,    # VPN: failed logins of the same person in the hour before a login that worked
-    "office_risk": 2,        # Microsoft 365: a sign-in that worked with Entra's risk at least 1 low, 2 medium, 3 high
+    "office_risk": 2,
+    "wf_switches": 2,        # web filter: relay switches (inline/bypass) in an hour above this alert
+    "wf_random_names": 25,   # web filter: random-looking names under one domain one device looked up in an hour (a DNS tunnel)
+    "wf_newly": 5,           # web filter: newly registered domains one device looked up in an hour
+    "wf_files_pct": 90,      # web filter: a service using this % of its open-file limit
+    "wf_quiet_minutes": 30,  # web filter: nothing from it for this long (while it sent the day before)        # Microsoft 365: a sign-in that worked with Entra's risk at least 1 low, 2 medium, 3 high
 }
 # Lists for this company (each optional, empty = that check is off), set with sentora-elk-node alerts set NAME VALUE...
 WATCH = {
@@ -426,6 +431,7 @@ def check():
                          if outside else ""), "sentora-threats"))
 
     vpn_checks(L, W, found)
+    webfilter_checks(L, W, found)
 
     # Active Directory (when switched on): lockouts, admin groups, a cleared log or changed audit policy, remote desktop
     # from elsewhere, guessing, a domain controller gone quiet
@@ -818,6 +824,112 @@ def vpn_checks(L, W, found):
                 found.append(("vpn-night:" + slug(u), "warning", "VPN: %s logged in at %s" % (u[:60], lt.strftime("%H:%M")),
                               "%s logged in to the VPN at %s (%s) from %s. Out of hours: check it was them."
                               % (u, lt.strftime("%Y-%m-%d %H:%M"), oh[2], (x.get("source") or {}).get("ip") or "?"), "sentora-vpn"))
+
+
+def webfilter_checks(L, W, found):
+    """The web filter (when switched on): its relay switching back and forth, its services failing or out of open files,
+    a serious intrusion alert involving one of the own devices, a device looking up random names (a DNS tunnel) or many
+    newly registered domains, and the filter gone quiet."""
+    idx = "logs-webfilter*"
+    # relay switches in the last hour, per filter
+    r = search(idx, {"size": 0, "query": {"bool": {"filter": [{"term": {"webfilter.kind": "guard"}}, {"range": {"@timestamp": {"gte": "now-1h"}}}]}},
+        "aggs": {"f": {"terms": {"field": "observer.hostname", "size": 20}, "aggs": {
+            "b": {"filter": {"term": {"event.action": "bypass"}}},
+            "t": {"top_hits": {"size": 1, "sort": [{"@timestamp": "desc"}], "_source": ["event.action", "cynthology.guard.reason"]}}}}}})
+    for b in r.get("aggregations", {}).get("f", {}).get("buckets", []):
+        if b["doc_count"] <= L["wf_switches"]:
+            continue
+        last = b["t"]["hits"]["hits"][0]["_source"] if b["t"]["hits"]["hits"] else {}
+        why = str(((last.get("cynthology") or {}).get("guard") or {}).get("reason") or "?")[:200]
+        state = str((last.get("event") or {}).get("action") or "?")
+        found.append(("wf-guard:" + slug(b["key"]), "outage" if state == "bypass" else "warning",
+                      "Web filter %s switched its relay %d times in an hour" % (b["key"], b["doc_count"]),
+                      "The web filter %s went between filtering (inline) and letting everything through (bypass) %d times in the last hour "
+                      "(%d to bypass); it is now %s. Last reason: %s. While in bypass nothing is filtered."
+                      % (b["key"], b["doc_count"], b["b"]["doc_count"], state, why), "sentora-webfilter"))
+    # services: a crash, out of open files, or close to the limit
+    r = search(idx, {"size": 50, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "event.action", "service.name", "message", "observer.hostname",
+                                                                                "cynthology.service", "process.exit_code"],
+        "query": {"bool": {"filter": [{"term": {"webfilter.kind": "service"}}, {"range": {"@timestamp": {"gte": "now-1h"}}}], "should": [
+            {"term": {"event.action": "crash"}}, {"match_phrase": {"message": "Too many open files"}}, {"term": {"event.action": "open-files"}}],
+            "minimum_should_match": 1}}})
+    seen = set()
+    for h in r.get("hits", {}).get("hits", []):
+        x = h["_source"]
+        act, svc = str((x.get("event") or {}).get("action") or ""), str((x.get("service") or {}).get("name") or "?")[:60]
+        wf, msg = str((x.get("observer") or {}).get("hostname") or "?")[:60], str(x.get("message") or "")[:250]
+        if act == "open-files":
+            sv = (x.get("cynthology") or {}).get("service") or {}
+            n, lim = sv.get("open_files"), sv.get("open_files_limit")
+            if not isinstance(n, (int, float)) or not isinstance(lim, (int, float)) or lim <= 0 or n * 100.0 / lim < L["wf_files_pct"]:
+                continue
+            key = ("wf-files:" + slug(wf + "-" + svc))
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append((key, "warning", "Web filter %s: %s has %d of %d files open" % (wf, svc, n, lim),
+                          "%s on the web filter %s uses %.0f%% of its open-file limit (%s). At the limit it stops taking new connections "
+                          "(\"Too many open files\")." % (svc, wf, n * 100.0 / lim, at_utc(x.get("@timestamp"))), "sentora-webfilter"))
+            continue
+        files = "too many open files" in msg.lower()
+        key = ("wf-files-out:" if files else "wf-crash:") + slug(wf + "-" + svc)
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append((key, "outage", ("Web filter %s: %s ran out of open files" if files else "Web filter %s: %s crashed") % (wf, svc),
+                      "%s on the web filter %s %s (%s): %s" % (svc, wf, "could not open more files" if files else "stopped with an error",
+                                                              at_utc(x.get("@timestamp")), msg), "sentora-webfilter"))
+    # intrusion alerts of the highest severity (1) with one of the own devices on either side
+    r = search(idx, {"size": 100, "sort": [{"@timestamp": "desc"}], "_source": ["@timestamp", "source.ip", "destination.ip", "destination.port", "rule.name", "rule.id", "observer.hostname"],
+        "query": {"bool": {"filter": [{"term": {"webfilter.kind": "ids"}}, {"range": {"event.severity": {"lte": 1}}}, {"range": {"@timestamp": {"gte": "now-1h"}}}]}}})
+    for h in r.get("hits", {}).get("hits", []):
+        x = h["_source"]
+        src, dst = str((x.get("source") or {}).get("ip") or ""), str((x.get("destination") or {}).get("ip") or "")
+        inside = src if in_nets(src, W["home_nets"]) else (dst if in_nets(dst, W["home_nets"]) else "")
+        if not inside:
+            continue
+        rule = (x.get("rule") or {})
+        name = str(rule.get("name") or rule.get("id") or "?")[:120]
+        key = "wf-ids:" + slug(str(rule.get("id") or name) + "-" + inside)
+        if any(f[0] == key for f in found):
+            continue
+        found.append((key, "outage", "Intrusion alert: %s (%s)" % (name[:80], inside),
+                      "The web filter's intrusion detection raised a high-severity alert, %s, between %s and %s%s (%s). "
+                      "Look at the device %s." % (name, src or "?", dst or "?", (" port %s" % (x.get("destination") or {}).get("port"))
+                                                   if (x.get("destination") or {}).get("port") else "", at_utc(x.get("@timestamp")), inside), "sentora-webfilter"))
+    # a device looking up many random-looking names under one domain (a DNS tunnel), or many newly registered domains
+    r = search(idx, {"size": 0, "query": {"bool": {"filter": [{"term": {"webfilter.kind": "dns"}}, {"term": {"webfilter.dns.random": True}},
+        {"range": {"@timestamp": {"gte": "now-1h"}}}]}}, "aggs": {"d": {"terms": {"field": "source.ip", "size": 50}, "aggs": {
+            "b": {"terms": {"field": "webfilter.dns.base", "size": 3}, "aggs": {"n": {"cardinality": {"field": "dns.question.name"}}}}}}}})
+    for d in r.get("aggregations", {}).get("d", {}).get("buckets", []):
+        for b in d["b"]["buckets"]:
+            n = b["n"]["value"]
+            if n < L["wf_random_names"]:
+                continue
+            found.append(("wf-tunnel:" + slug(d["key"] + "-" + b["key"]), "outage", "%s looked up %d random names under %s" % (d["key"], n, b["key"][:80]),
+                          "The device %s asked the web filter for %d different random-looking names under %s in the last hour. "
+                          "Malware and DNS tunnels carry data out this way; look at that device." % (d["key"], n, b["key"][:120]), "sentora-webfilter"))
+    r = search(idx, {"size": 0, "query": {"bool": {"filter": [{"term": {"webfilter.kind": "dns"}}, {"term": {"webfilter.dns.newly": True}},
+        {"range": {"@timestamp": {"gte": "now-1h"}}}]}}, "aggs": {"d": {"terms": {"field": "source.ip", "size": 50}, "aggs": {
+            "n": {"cardinality": {"field": "webfilter.dns.base"}}, "e": {"terms": {"field": "webfilter.dns.base", "size": 3}}}}}})
+    for d in r.get("aggregations", {}).get("d", {}).get("buckets", []):
+        n = d["n"]["value"]
+        if n < L["wf_newly"]:
+            continue
+        ex = ", ".join(str(e["key"]) for e in d["e"]["buckets"])[:200]
+        found.append(("wf-newly:" + slug(d["key"]), "warning", "%s looked up %d newly registered domains" % (d["key"], n),
+                      "The device %s looked up %d newly registered domains in the last hour (e.g. %s). Phishing and malware use fresh "
+                      "domains; look at that device." % (d["key"], n, ex), "sentora-webfilter"))
+    # a filter gone quiet (it sends its stats every 5 minutes)
+    q = int(L["wf_quiet_minutes"])
+    r = search(idx, {"size": 0, "query": {"range": {"@timestamp": {"gte": "now-24h"}}},
+        "aggs": {"f": {"terms": {"field": "observer.hostname", "size": 20}, "aggs": {"last": {"max": {"field": "@timestamp"}}}}}})
+    for b in r.get("aggregations", {}).get("f", {}).get("buckets", []):
+        last = (b.get("last") or {}).get("value")
+        if last and time.time() - last / 1000.0 > q * 60:
+            found.append(("wf-quiet:" + slug(b["key"]), "warning", "Web filter %s sent nothing for %d minutes" % (b["key"], (time.time() - last / 1000.0) // 60),
+                          "The web filter %s sent nothing to the Elk node since %s. Check that it runs and that its SIEM export is on."
+                          % (b["key"], at_utc((b.get("last") or {}).get("value_as_string"))), "sentora-webfilter"))
 
 
 def save(found):
