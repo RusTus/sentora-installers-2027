@@ -657,14 +657,15 @@ grep -q "^3cx .*3 rows copied (cdroutput 2 new, cl_quality 1 new)" "$OUT/3cx-rea
     && ok "the reader copies the calls and their audio quality (the last 31 days; 3CX's staging tables left out)" || bad "3cx reader: $n rows; $(cat "$OUT/3cx-read.txt")"
 in_box 'runuser -u sentora-elk-reader -- /usr/bin/python3 -I /usr/local/lib/sentora-elk-reader/sentora-elk-reader.py check' > "$OUT/3cx-read2.txt" 2>&1
 grep -q "^3cx .*0 rows copied" "$OUT/3cx-read2.txt" && ok "a second read copies nothing twice" || bad "3cx second read: $(grep ^3cx "$OUT/3cx-read2.txt")"
-for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6521 "' && break; sleep 3; done
-{ printf '%s\n' "<12>1 $(date -u +%Y-%m-%dT%H:%M:%SZ) pbx 3CXPhoneSystem - ALERT [a@1 code=\"12\" trunk=\"10000\"] Trunk 10000 lost its registration" \
-    "<14>1 $(date -u +%Y-%m-%dT%H:%M:%SZ) pbx 3CXPhoneSystem - AUDIT - Audit: extension 205 changed by user: admin@example.test"; sleep 3; } \
-    | timeout 20 openssl s_client -connect "$IP:6521" -CAfile "$W/node-ca.crt" -verify_return_error -quiet > "$OUT/3cx-syslog.txt" 2>&1
+# (sent once Logstash takes them, as for Veeam: a line rsyslog has to try again could arrive twice)
+for _ in $(seq 1 60); do in_box 'ss -ltn | grep -q ":6521 " && ss -ltn | grep -q "127.0.0.1:5521 "' && break; sleep 3; done
+printf '%s\n' "<12>1 $(date -u +%Y-%m-%dT%H:%M:%SZ) pbx 3CXPhoneSystem - ALERT [a@1 code=\"12\" trunk=\"10000\"] Trunk 10000 lost its registration" \
+    "<14>1 $(date -u +%Y-%m-%dT%H:%M:%SZ) pbx 3CXPhoneSystem - AUDIT - Audit: extension 205 changed by user: admin@example.test" > "$W/3cx-lines.txt"
+python3 -I "$REPO/tests/elk/srcsend.py" "$IP" 6521 "$W/node-ca.crt" - - "$W/3cx-lines.txt" > "$OUT/3cx-syslog.txt" 2>&1
 n=$(waitcnt 'logs-3cx-*' '{"query":{"term":{"event.dataset":"3cx.syslog"}}}' 2)
 [ "$n" = 2 ] && [ "$(cnt 'logs-3cx-*' '{"query":{"bool":{"filter":[{"term":{"threecx.kind":"alert"}},{"term":{"threecx.about":"trunk"}},{"term":{"event.kind":"alert"}}]}}}')" = 1 ] \
     && [ "$(cnt 'logs-3cx-*' '{"query":{"bool":{"filter":[{"term":{"threecx.kind":"audit"}},{"term":{"user.name":"admin@example.test"}}]}}}')" = 1 ] \
-    && ok "3CX's syslog over TLS on 6521: an alert about a trunk and an audit line with who did it" || bad "3cx syslog: $n lines ($(cat "$OUT/3cx-syslog.txt" | head -3))"
+    && ok "3CX's syslog over TLS on 6521: an alert about a trunk and an audit line with who did it" || bad "3cx syslog: $n lines ($(cat "$OUT/3cx-syslog.txt"); $(es "'https://127.0.0.1:9200/logs-3cx-*/_search?q=event.dataset:3cx.syslog&size=5&_source=message,threecx'" | head -c 900))"
 in_box 'sentora-elk-node sources' | grep -q "^3cx  *on ($GW)   syslog last: 20.*newest call data: 20" && ok "sentora-elk-node sources lists 3CX" || bad "sources has no 3cx line"
 in_box "sentora-elk-node 3cx $GW" > "$OUT/3cx-again.txt" 2>&1
 grep -q "Password: as before" "$OUT/3cx-again.txt" && grep -qx 3 <(tcx_psql verify-full threecx threecx "SELECT count(*) FROM cdroutput") \

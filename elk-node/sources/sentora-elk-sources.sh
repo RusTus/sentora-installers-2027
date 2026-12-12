@@ -330,8 +330,10 @@ pg_setup() {
     if [ "$FAMILY" != deb ] && [ ! -s /var/lib/pgsql/data/PG_VERSION ]; then
         postgresql-setup --initdb > $C/postgresql-install.log 2>&1 || { say "PostgreSQL could not make its folder (see $C/postgresql-install.log)."; return 1; }
     fi
-    systemctl enable postgresql > /dev/null 2>&1; systemctl start postgresql
-    for _ in $(seq 1 30); do pg -c 'SELECT 1' > /dev/null 2>&1 && break; sleep 1; done
+    # (installing it can make systemd start itself anew, which it answers only after a moment)
+    for _ in $(seq 1 30); do systemctl show -p Version > /dev/null 2>&1 && break; sleep 1; done
+    systemctl enable postgresql > /dev/null 2>&1
+    for _ in $(seq 1 30); do pg -c 'SELECT 1' > /dev/null 2>&1 && break; systemctl start postgresql > /dev/null 2>&1; sleep 1; done
     pg -c 'SELECT 1' > /dev/null 2>&1 || { say "PostgreSQL did not start (journalctl -u postgresql)."; return 1; }
     d=$(pg -c 'SHOW data_directory'); hba=$(pg -c 'SHOW hba_file')
     [ -d "$d" ] && [ -f "$hba" ] || { say "PostgreSQL's folders were not found."; return 1; }
