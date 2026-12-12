@@ -434,7 +434,7 @@ for _ in $(seq 1 60); do docker logs elk-snmpsim 2>&1 | grep -q "Listening at UD
 SW=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' elk-snmpsim)
 in_box "printf 'x\nx\n' | sentora-elk-node mac-tables on sentora-mac auth=MD5 $SW" > "$OUT/mac-md5.txt" 2>&1
 grep -q "MD5 and DES are not safe" "$OUT/mac-md5.txt" && ! in_box 'test -s /etc/sentora-elk/sources/mactable' && ok "mac-tables refuses MD5 authentication" || bad "mac-tables MD5: $(cat "$OUT/mac-md5.txt")"
-in_box "printf 'short\nshort\n' | sentora-elk-node mac-tables on sentora-mac $SW" 2>&1 | grep -q "8 to 128 characters" && ok "mac-tables refuses a passphrase SNMPv3 can not use" || bad "mac-tables took a short passphrase"
+in_box "printf 'short\nshort\n' | sentora-elk-node mac-tables on sentora-mac $SW" > "$OUT/mac-short.txt" 2>&1; grep -q "8 to 128 characters" "$OUT/mac-short.txt" && ok "mac-tables refuses a passphrase SNMPv3 can not use" || bad "mac-tables took a short passphrase"
 in_box "printf 'authpass123\nprivpass123\n' | sentora-elk-node mac-tables on sentora-mac auth=SHA priv=AES context=public port=1161 $SW" > "$OUT/mac-on.txt" 2>&1
 grep -q "^mac $SW .*MAC addresses (sw-edge-1)" "$OUT/mac-on.txt" && grep -q "snmpv3 user sentora-mac auth sha PASSPHRASE priv aes PASSPHRASE" "$OUT/mac-on.txt" \
     && ok "sentora-elk-node mac-tables on: the switch read over SNMPv3, with its lines for the switch" || bad "mac-tables on: $(cat "$OUT/mac-on.txt"; docker logs elk-snmpsim 2>&1 | tail -5)"
