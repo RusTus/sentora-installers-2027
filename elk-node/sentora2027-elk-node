@@ -1026,7 +1026,6 @@ for x in sorted(k, key=lambda x: x.get("creation", 0)):
                 kb=$(printf '%s' "$k" | awk '{print $2}')
                 grep -qF " $kb" "$h/.ssh/authorized_keys" || printf 'restrict,pty %s\n' "$k" >> "$h/.ssh/authorized_keys"
                 printf '%s\n' "# Sentora Elk node: the read-only account may run these four, exactly (sentora-elk-node elkread)" \
-                    "Defaults:$u !requiretty" \
                     "$u ALL=(root) NOPASSWD: /usr/local/sbin/sentora-elk-node status, /usr/local/sbin/sentora-elk-node sources, /usr/local/sbin/sentora-elk-node switches, /usr/local/sbin/sentora-elk-node sflow" > $S.new
                 chmod 440 $S.new; visudo -cf $S.new > /dev/null && mv $S.new $S || { rm -f $S.new; echo "sudo refused the rule."; exit 1; }
                 # /var/log: read (and new files in its folders too), except this node's install log (it is root's)
