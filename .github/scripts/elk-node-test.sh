@@ -38,7 +38,7 @@ cleanup() {
     docker exec "$NAME" sh -c 'cat /var/log/logstash/logstash-plain.log' > "$OUT/logstash-plain.log" 2>&1
     docker logs "$PNAME" > "$OUT/panel-first-start.log" 2>&1
     docker exec "$PNAME" sh -c 'cat /etc/rsyslog.d/60-sentora-logforward.conf; journalctl -u rsyslog --no-pager | tail -40' > "$OUT/panel-rsyslog.txt" 2>&1
-    [ -n "${TEST_KEEP:-}" ] || { docker rm -f "$NAME" "$PNAME" elk-vcsim elk-snmpsim elk-fb-dc elk-fb-wrongip elk-fb-other > /dev/null 2>&1; rm -rf "$W"; }
+    [ -n "${TEST_KEEP:-}" ] || { docker rm -f "$NAME" "$PNAME" elk-vcsim elk-snmpsim elk-fb-dc elk-fb-dns elk-fb-wrongip elk-fb-other > /dev/null 2>&1; rm -rf "$W"; }
 }
 trap cleanup EXIT
 
@@ -529,6 +529,65 @@ grep -q "audit policy of dc01 was changed" "$OUT/ad-alerts.txt" && grep -q "Remo
 fbsend wrongip "$W/dcx.crt" "$W/dcx.key"; fbsend other "$W/other.crt" "$W/other.key"
 sleep 30; docker rm -f elk-fb-wrongip elk-fb-other > /dev/null 2>&1; es -X POST 'https://127.0.0.1:9200/logs-windows-*/_refresh' > /dev/null 2>&1
 [ "$(cnt 'logs-windows-*' '{"query":{"match_all":{}}}')" = 24 ] && ok "6518 takes nothing with another address's or another authority's certificate" || bad "6518 took events it should not have"
+# The DC's DNS questions (sentora-elk-node windows-dns): Filebeat with the very settings of the DC's script (its paths made
+# Linux ones), reading a DNS debug log; then the DNS server starts its full log again, which must send nothing twice
+say "Active Directory: a DC's DNS questions"
+in_box 'sentora-elk-node windows-dns 192.0.2.99' > "$OUT/dcdns-nodc.txt" 2>&1; R=$?
+in_box "sentora-elk-node windows-dns $GW 'C:\\x'\"'\"';evil'" > "$OUT/dcdns-badpath.txt" 2>&1; R2=$?
+[ $R -ne 0 ] && grep -q "is not a domain controller here yet" "$OUT/dcdns-nodc.txt" && [ $R2 -ne 0 ] && grep -q "a plain Windows path" "$OUT/dcdns-badpath.txt" \
+    && ok "windows-dns refuses an address that is not a DC here, and a path that is not a plain one" || bad "windows-dns refusals: $(cat "$OUT/dcdns-nodc.txt" "$OUT/dcdns-badpath.txt" | head -4)"
+in_box "sentora-elk-node windows-dns $GW" > "$OUT/dcdns-on.txt" 2>&1
+in_box "stat -c %a /root/sentora-dcdns-$GW.ps1" | grep -qx 600 && grep -q "sentora-dcdns-$GW.ps1" "$OUT/dcdns-on.txt" \
+    && ok "sentora-elk-node windows-dns: switched on, with the DC's Filebeat script (root's alone)" || bad "windows-dns on: $(tail -5 "$OUT/dcdns-on.txt")"
+in_box "cat /root/sentora-dcdns-$GW.ps1" > "$W/dcdns.ps1"
+if command -v pwsh > /dev/null; then
+    pwsh -NoProfile -Command "\$e=\$null; \$t=\$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$W/dcdns.ps1',[ref]\$t,[ref]\$e); if(\$e){\$e | ForEach-Object { \$_.Message }; exit 1}" > "$OUT/ps1-dns-parse.txt" 2>&1 \
+        && ok "the DNS setup script is valid PowerShell" || bad "PowerShell (DNS): $(head -3 "$OUT/ps1-dns-parse.txt")"
+fi
+mkdir -p "$W/fb-dns"; cp "$W/node-ca.crt" "$W/fb-dns/sentora-elk-ca.crt"; cp "$W/dc.crt" "$W/fb-dns/sentora-dc.crt"; cp "$W/dc.key" "$W/fb-dns/sentora-dc.key"
+sed -n "/^\$yml = @'\$/,/^'@\$/p" "$W/dcdns.ps1" | sed -e '1d;$d' -e 's#SENTORA_DIR\\#/data/#g' -e 's#C:\\DNSLogs\\dns.log#/data/dns.log#' -e 's#C:\\ProgramData\\filebeat\\logs#/tmp/fblogs#' > "$W/fb-dns/fb.yml"
+dnslog() { # the DNS server's own header (more than 1 KB, its first line with the time), then the lines given
+    printf 'DNS Server log file creation at %s\r\nLog file wrap at %s\r\n\r\nMessage logging key (for packets - other items use a subset of these fields):\r\n' "$1" "$1"
+    for i in $(seq 1 30); do printf '\tField #  Information         Values\r\n\t-------  -----------         ------\r\n'; done
+    printf '\r\n'; shift; printf '%s\r\n' "$@"
+}
+T1="12/14/2026 12:23:18 PM"
+dnslog "$T1" "$T1 1DE0 PACKET  000001BDFD0DFDC0 UDP Rcv 172.16.1.55     c8a8   Q [0001   D   NOERROR] A      (5)fonts(7)gstatic(3)com(0)" \
+    "$T1 1DE0 PACKET  000001BDFD0DFDC0 UDP Snd 172.16.1.55     c8a8 R Q [8081   DR  NOERROR] A      (5)fonts(7)gstatic(3)com(0)" \
+    "$T1 0F14 PACKET  000001BDFD0D1230 TCP Rcv 172.16.1.61     1a2b   Q [0001   D   NOERROR] AAAA   (9)lcs-ulecs(5)adobe(2)io(0)" \
+    "$T1 0F14 PACKET  000001BDFD0D1230 UDP Rcv 172.16.1.62     1a2c   Q [0001   D   NOERROR] 65     (3)www(6)google(3)com(0)" \
+    "$T1 0F14 PACKET  000001BDFD0D1230 UDP Rcv $GW     1a2d   Q [0001   D   NOERROR] A      (3)www(7)example(3)com(0)" \
+    "$T1 0F14 EVENT   The DNS server has started." > "$W/fb-dns/dns.log"
+chmod 755 "$W/fb-dns"; chmod 644 "$W/fb-dns"/*
+docker rm -f elk-fb-dns > /dev/null 2>&1
+docker run -d --name elk-fb-dns --hostname HEMDC1 --network host --user root -v "$W/fb-dns:/data" docker.elastic.co/beats/filebeat:9.5.6 filebeat -c /data/fb.yml --strict.perms=false --path.data /tmp/fbd > /dev/null
+n=$(waitcnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}' 4)
+[ "$n" = 4 ] && ok "the DC's 4 questions arrived (the answers it sent and its other lines left on the DC)" || bad "DNS questions: $n of 4 ($(docker logs elk-fb-dns 2>&1 | grep -i -m3 -e error -e fail))"
+[ "$(cnt 'logs-dnsquery-*' '{"query":{"bool":{"filter":[{"wildcard":{"dns.question.name":"*gstatic.com"}},{"term":{"source.ip":"172.16.1.55"}},{"term":{"dns.question.type":"A"}},{"term":{"network.transport":"udp"}},{"term":{"observer.name":"hemdc1"}},{"term":{"observer.ip":"'"$GW"'"}},{"term":{"dns.question.registered_domain":"gstatic.com"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-dnsquery-*' '{"query":{"bool":{"filter":[{"term":{"dns.question.name":"lcs-ulecs.adobe.io"}},{"term":{"network.transport":"tcp"}},{"term":{"dns.question.type":"AAAA"}}]}}}')" = 1 ] \
+    && [ "$(cnt 'logs-dnsquery-*' '{"query":{"bool":{"filter":[{"term":{"dns.question.type":"65"}},{"term":{"source.ip":"172.16.1.62"}}]}}}')" = 1 ] \
+    && ok "dns.question.name:*gstatic.com finds the PC (172.16.1.55): its name rebuilt, its type, UDP or TCP, which DC" || bad "DNS fields: $(es "'https://127.0.0.1:9200/logs-dnsquery-*/_search?size=2'" | head -c 900)"
+[ "$(cnt 'logs-dnsquery-*' '{"query":{"bool":{"filter":[{"term":{"tags":"forwarded"}},{"term":{"source.ip":"'"$GW"'"}}]}}}')" = 1 ] && [ "$(cnt 'logs-dnsquery-*' '{"query":{"term":{"tags":"forwarded"}}}')" = 1 ] \
+    && ok "a question from a DC is kept, tagged forwarded" || bad "forwarded: $(cnt 'logs-dnsquery-*' '{"query":{"term":{"tags":"forwarded"}}}')"
+[ "$(cnt 'logs-dnsquery-*' '{"query":{"range":{"@timestamp":{"gte":"2026-12-14T12:23:18Z","lte":"2026-12-14T12:23:18Z"}}}}')" = 4 ] && [ "$(cnt 'logs-windows-*' '{"query":{"match_all":{}}}')" = 24 ] \
+    && ok "each question at the DC's own time (Filebeat says its zone), none among Active Directory's events" || bad "DNS time: $(es "'https://127.0.0.1:9200/logs-dnsquery-*/_search?size=1&_source=@timestamp'" | head -c 300)"
+es 'https://127.0.0.1:9200/logs-dnsquery-default/_settings' | grep -q '"name":"sentora-dnsquery"' && es 'https://127.0.0.1:9200/_ilm/policy/sentora-dnsquery' | grep -q '"min_age":"14d"' \
+    && ok "the DNS questions are kept 14 days" || bad "DNS keeping time"
+# (the log is full: the DNS server starts it again, with its header and new lines only)
+T2="12/14/2026 12:40:02 PM"
+dnslog "$T2" "$T2 1DE0 PACKET  000001BDFD0DFDC0 UDP Rcv 172.16.1.70     d001   Q [0001   D   NOERROR] A      (4)mail(6)google(3)com(0)" \
+    "$T2 1DE0 PACKET  000001BDFD0DFDC0 UDP Rcv 172.16.1.71     d002   Q [0001   D   NOERROR] A      (3)www(9)wikipedia(3)org(0)" > "$W/dns-new.log"
+cat "$W/dns-new.log" > "$W/fb-dns/dns.log"
+n=$(waitcnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}' 6); sleep 20; es -X POST 'https://127.0.0.1:9200/logs-dnsquery-*/_refresh' > /dev/null 2>&1
+[ "$(cnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}')" = 6 ] && [ "$(cnt 'logs-dnsquery-*' '{"query":{"term":{"source.ip":"172.16.1.70"}}}')" = 1 ] && [ "$(cnt 'logs-dnsquery-*' '{"query":{"term":{"source.ip":"172.16.1.55"}}}')" = 1 ] \
+    && ok "the log started again: its new questions read, nothing sent twice" || bad "DNS log started again: $(cnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}') questions, expected 6"
+in_box 'sentora-elk-node sources' | grep -q "^dc-dns  *on ($GW)   last: 2026-12-14T12:40" && ok "sentora-elk-node sources lists the DC's DNS questions" || bad "sources has no dc-dns line: $(in_box 'sentora-elk-node sources' | grep dc-dns)"
+in_box "sentora-elk-node windows-dns off $GW" > /dev/null 2>&1; sleep 20
+printf '%s\r\n' "$T2 1DE0 PACKET  000001BDFD0DFDC0 UDP Rcv 172.16.1.72     d003   Q [0001   D   NOERROR] A      (3)www(3)off(4)test(0)" >> "$W/fb-dns/dns.log"
+sleep 30; docker rm -f elk-fb-dns > /dev/null 2>&1; es -X POST 'https://127.0.0.1:9200/logs-dnsquery-*/_refresh' > /dev/null 2>&1
+[ "$(cnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}')" = 6 ] && in_box 'sentora-elk-node sources' | grep -q '^dc-dns  *off' && fw_has 6518 "$GW" \
+    && in_box 'grep -q "dns = \[\]" /etc/logstash/sources.d/windows.conf' \
+    && ok "windows-dns off: that DC's questions are no longer taken (its events still are)" || bad "windows-dns off: $(cnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}') questions"
 # Windows member servers: the same Winlogbeat and port, their own certificate (sentora-srv-), stored apart from the DCs'
 # (the runner has one address: the DC is switched off for this and on again after)
 in_box "sentora-elk-node windows-server $GW" > "$OUT/srv-dc.txt" 2>&1; R=$?

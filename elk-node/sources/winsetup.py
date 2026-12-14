@@ -2,15 +2,22 @@
 
 winsetup.py NODE-ADDRESS DC-ADDRESS NODE-CA.crt DC.crt DC.key > sentora-dc-ADDRESS.ps1
 winsetup.py NODE-ADDRESS SERVER-ADDRESS NODE-CA.crt SERVER.crt SERVER.key server > sentora-srv-ADDRESS.ps1   (a member server)
+winsetup.py NODE-ADDRESS DC-ADDRESS NODE-CA.crt DC.crt DC.key dns 'C:\\DNSLogs\\dns.log' > sentora-dcdns-ADDRESS.ps1
+    (Filebeat on that DC for its DNS server's debug log: who asked what; the same certificate and port as Winlogbeat)
 
 The script finds winlogbeat.exe (C:\\winlogbeat, or -Folder), writes the certificates (the key readable by SYSTEM and
 Administrators only) and winlogbeat.yml for this node, installs and starts the Winlogbeat service, tests the connection
 and shows which of the audit settings the dashboards need are off. Written by RusTus, 2026-11-21. GPL-3.0.
 """
-import ipaddress, sys
+import ipaddress, re, sys
 
 node, dc, ca_f, crt_f, key_f = sys.argv[1:6]
 SERVER = len(sys.argv) > 6 and sys.argv[6] == "server"
+DNS = len(sys.argv) > 7 and sys.argv[6] == "dns"
+if DNS:
+    DNSLOG = sys.argv[7]
+    # (a plain Windows path: a drive, then folders and a file name; nothing that could leave its quotes)
+    assert re.fullmatch(r"[A-Za-z]:\\[A-Za-z0-9 _().\\-]{1,200}", DNSLOG) and ".." not in DNSLOG
 ipaddress.ip_address(node), ipaddress.ip_address(dc)
 ca, crt, key = (open(f).read().strip() for f in (ca_f, crt_f, key_f))
 for pem in (ca, crt, key):
@@ -255,4 +262,93 @@ Write-Host "Done. On the Elk node: sentora-elk-node sources. Delete this file no
                "'Credential Validation', 'Kerberos Authentication Service', 'User Account Management',\n          'Security Group Management', "
                "'Logon', 'Special Logon', 'Account Lockout', 'Audit Policy Change',\n          'Directory Service Changes', 'Process Creation', "
                "'Security System Extension', 'Other Object Access Events'"}
+
+# The DNS server's debug log (DNS Manager > the server > Properties > Debug Logging: packets, incoming, UDP and TCP, queries,
+# requests): only its "PACKET ... Rcv" lines go (the questions it received), each read once. When the file is full the DNS
+# server starts it again from empty: Filebeat sees it shrink, or its first bytes change, and reads the new one from the
+# start, so nothing is sent twice. The first start sends what the file already holds (at most its size, from that DC).
+YML_DNS = r"""# Sentora Elk node: Filebeat on this domain controller (%(dc)s) for its DNS questions, sending to the Elk node %(node)s.
+# Made by sentora-elk-node windows-dns %(dc)s; run that again (and its new script) to change it.
+filebeat.inputs:
+  - type: filestream
+    id: sentora-dns
+    paths: ['%(log)s']
+    include_lines: ['PACKET +[0-9A-Fa-f]+ +(UDP|TCP) +Rcv ']
+    fields:
+      sentora: dnslog
+    prospector.scanner.check_interval: 5s
+    close.on_state_change.inactive: 5m
+    clean_removed: true
+processors:
+  - add_locale: ~
+  - drop_fields:
+      fields: ["agent", "ecs", "input", "log"]
+      ignore_missing: true
+output.logstash:
+  hosts: ["%(node)s:6518"]
+  ssl.enabled: true
+  ssl.verification_mode: full
+  ssl.supported_protocols: [TLSv1.2, TLSv1.3]
+  ssl.certificate_authorities: ['SENTORA_DIR\sentora-elk-ca.crt']
+  ssl.certificate: 'SENTORA_DIR\sentora-dc.crt'
+  ssl.key: 'SENTORA_DIR\sentora-dc.key'
+setup.ilm.enabled: false
+setup.template.enabled: false
+logging.level: warning
+logging.to_files: true
+logging.files:
+  path: 'C:\ProgramData\filebeat\logs'
+  keepfiles: 7
+""" % {"dc": dc, "node": node, "log": DNSLOG} if DNS else ""
+
+PS_DNS = r"""# Sentora Elk node: set up Filebeat on this domain controller (%(dc)s) to send its DNS questions to %(node)s.
+# Run as an administrator:  powershell -ExecutionPolicy Bypass -File .\sentora-dcdns-%(dc)s.ps1 [-Folder 'C:\filebeat']
+# It holds this domain controller's private key: delete this file once it ran.
+param([string]$Folder = 'C:\filebeat')
+$ErrorActionPreference = 'Stop'
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run this as an administrator (right-click PowerShell > Run as administrator).' }
+$exe = Get-ChildItem -Path $Folder -Filter filebeat.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $exe) { throw "filebeat.exe is not in $Folder. Unzip Filebeat (elastic.co/downloads/beats/filebeat, the Windows ZIP) there, or give -Folder." }
+$dir = $exe.DirectoryName
+$ver = (& $exe.FullName version) -join ' '
+Write-Host "Filebeat: $ver in $dir"
+if ($ver -match 'version (\d+)\.' -and [int]$Matches[1] -lt 8) { throw 'This Filebeat is older than 8: take 8 or newer (best the same as the Elk node, 9).' }
+
+# the DNS server's debug log: it has to be on, writing to this file
+$log = '%(log)s'
+if (-not (Test-Path -LiteralPath $log)) {
+    Write-Warning "$log is not there yet. In DNS Manager: this server > Properties > Debug Logging: Log packets for debugging; Incoming; UDP and TCP; Queries/Transfers; Request; File path $log. Filebeat starts reading once it appears." }
+
+if (Get-Service filebeat -ErrorAction SilentlyContinue) { Stop-Service filebeat -ErrorAction SilentlyContinue }
+
+# the certificates: the node's authority (to check the node), this domain controller's own certificate and key (as Winlogbeat's)
+Set-Content -Path "$dir\sentora-elk-ca.crt" -Encoding ascii -Value @'
+%(ca)s
+'@
+Set-Content -Path "$dir\sentora-dc.crt" -Encoding ascii -Value @'
+%(crt)s
+'@
+Set-Content -Path "$dir\sentora-dc.key" -Encoding ascii -Value @'
+%(key)s
+'@
+& icacls.exe "$dir\sentora-dc.key" /inheritance:r /grant:r '*S-1-5-18:R' '*S-1-5-32-544:R' | Out-Null
+
+$yml = @'
+%(yml)s
+'@
+Set-Content -Path "$dir\filebeat.yml" -Encoding ascii -Value $yml.Replace('SENTORA_DIR', $dir)
+
+# the service (Filebeat's own script in its folder), started with the settings above
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\install-service-filebeat.ps1" | Out-Null
+Set-Service filebeat -StartupType Automatic
+& $exe.FullName test config -c "$dir\filebeat.yml" --path.home $dir
+& $exe.FullName test output -c "$dir\filebeat.yml" --path.home $dir
+Start-Service filebeat
+Write-Host ''
+Write-Host "Filebeat sends this domain controller's DNS questions to %(node)s (service: $((Get-Service filebeat).Status))."
+Write-Host "Done. On the Elk node: sentora-elk-node sources. Delete this file now (it holds this domain controller's key)."
+""" % {"dc": dc, "node": node, "ca": ca, "crt": crt, "key": key, "yml": YML_DNS.strip(), "log": DNSLOG} if DNS else ""
+if DNS:
+    PS = PS_DNS
 sys.stdout.write(PS)

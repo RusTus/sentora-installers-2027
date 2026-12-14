@@ -1,0 +1,23 @@
+{
+  "policy": {
+    "_meta": {
+      "description": "Sentora Elk node: the domain controllers' DNS questions (sentora-elk-node windows-dns), kept 14 days"
+    },
+    "phases": {
+      "hot": {
+        "actions": {
+          "rollover": {
+            "max_age": "1d",
+            "max_primary_shard_size": "10gb"
+          }
+        }
+      },
+      "delete": {
+        "min_age": "14d",
+        "actions": {
+          "delete": {}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "index_patterns": [
+    "logs-dnsquery-*"
+  ],
+  "data_stream": {},
+  "priority": 250,
+  "composed_of": [
+    "logs@mappings",
+    "logs@settings",
+    "ecs@mappings"
+  ],
+  "_meta": {
+    "description": "Sentora Elk node: the domain controllers' DNS questions, who asked what (sentora-elk-node windows-dns)"
+  },
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "sentora-dnsquery",
+      "index.number_of_replicas": 0,
+      "index.default_pipeline": "logs@default-pipeline",
+      "index.mapping.total_fields.limit": 200
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": {"type": "date"},
+        "message": {"type": "match_only_text"},
+        "tags": {"type": "keyword"},
+        "source": {"properties": {"ip": {"type": "ip"}}},
+        "network": {"properties": {"transport": {"type": "keyword"}, "direction": {"type": "keyword"}}},
+        "dns": {
+          "properties": {
+            "id": {"type": "keyword"},
+            "type": {"type": "keyword"},
+            "op_code": {"type": "keyword"},
+            "header_flags": {"type": "keyword"},
+            "response_code": {"type": "keyword"},
+            "question": {
+              "properties": {
+                "name": {"type": "keyword", "ignore_above": 512},
+                "type": {"type": "keyword"},
+                "registered_domain": {"type": "keyword"}
+              }
+            }
+          }
+        },
+        "observer": {
+          "properties": {
+            "name": {"type": "keyword"},
+            "ip": {"type": "ip"},
+            "vendor": {"type": "keyword"},
+            "product": {"type": "keyword"},
+            "type": {"type": "keyword"}
+          }
+        },
+        "event": {
+          "properties": {
+            "module": {"type": "keyword"},
+            "dataset": {"type": "keyword"},
+            "kind": {"type": "keyword"},
+            "category": {"type": "keyword"},
+            "type": {"type": "keyword"},
+            "ingested": {"type": "date"}
+          }
+        },
+        "data_stream": {
+          "properties": {
+            "type": {"type": "constant_keyword"},
+            "dataset": {"type": "constant_keyword"},
+            "namespace": {"type": "constant_keyword"}
+          }
+        }
+      }
+    }
+  }
+}

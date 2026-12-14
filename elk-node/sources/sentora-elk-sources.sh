@@ -13,6 +13,10 @@
 #                                        through Winlogbeat over TLS on 6518, its own certificate, from ADDRESS only;
 #                                        makes /root/sentora-dc-ADDRESS.ps1, the setup to run on that DC
 #   sentora-elk-node windows off [ADDRESS]   stop taking that DC (or all of them)
+#   sentora-elk-node windows-dns ADDRESS [LOG]   that DC's DNS questions, who asked what: Filebeat reads its DNS server's
+#                                        debug log (C:\DNSLogs\dns.log, or LOG) and sends it as Winlogbeat does (its
+#                                        certificate, 6518); logs-dnsquery-*, 14 days; makes /root/sentora-dcdns-ADDRESS.ps1
+#   sentora-elk-node windows-dns off [ADDRESS]   stop taking that DC's DNS questions (or all of them)
 #   sentora-elk-node windows-server ADDRESS   a member server (run once per server): logons, processes, services that crash,
 #                                        unexpected restarts, programs that crash; Winlogbeat over TLS on 6518 like a DC,
 #                                        its own certificate, kept apart (logs-winserver-*); makes /root/sentora-srv-ADDRESS.ps1
@@ -116,7 +120,8 @@ pipelines() {
             # (the domain controllers' and the member servers' addresses are written into the pipeline's check)
             list=$(grep -hE '^[0-9a-fA-F:.]+$' "$SRC/windows" 2> /dev/null | sed 's/.*/"&"/' | paste -sd, -)
             slist=$(grep -hE '^[0-9a-fA-F:.]+$' "$SRC/winserver" 2> /dev/null | sed 's/.*/"&"/' | paste -sd, -)
-            sed -e "s/SENTORA_DC_LIST/$list/" -e "s/SENTORA_SRV_LIST/$slist/" "$C/files/windows.conf" > /etc/logstash/sources.d/windows.conf.new
+            dlist=$(grep -hE '^[0-9a-fA-F:.]+$' "$SRC/windows-dns" 2> /dev/null | sed 's/.*/"&"/' | paste -sd, -)
+            sed -e "s/SENTORA_DC_LIST/$list/g" -e "s/SENTORA_SRV_LIST/$slist/" -e "s/SENTORA_DNS_LIST/$dlist/" "$C/files/windows.conf" > /etc/logstash/sources.d/windows.conf.new
             chown root:logstash /etc/logstash/sources.d/windows.conf.new; chmod 640 /etc/logstash/sources.d/windows.conf.new
             mv /etc/logstash/sources.d/windows.conf.new /etc/logstash/sources.d/windows.conf
             echo "- pipeline.id: windows"
@@ -587,8 +592,9 @@ case "${1:-sources}" in
         if [ "$a" = off ]; then
             b=${3:-}
             if [ -n "$b" ]; then grep -vxF "$b" "$SRC/windows" > "$SRC/windows.new" 2> /dev/null; mv "$SRC/windows.new" "$SRC/windows"; rm -f "$SRC/dc-$b.crt" "$SRC/dc-$b.key"
-            else rm -f "$SRC/windows" "$SRC"/dc-*.crt "$SRC"/dc-*.key; fi
-            [ -s "$SRC/windows" ] || rm -f "$SRC/windows"
+                grep -vxF "$b" "$SRC/windows-dns" > "$SRC/windows-dns.new" 2> /dev/null; mv "$SRC/windows-dns.new" "$SRC/windows-dns"
+            else rm -f "$SRC/windows" "$SRC/windows-dns" "$SRC"/dc-*.crt "$SRC"/dc-*.key; fi
+            [ -s "$SRC/windows" ] || rm -f "$SRC/windows"; [ -s "$SRC/windows-dns" ] || rm -f "$SRC/windows-dns"
             apply; say "The domain controller${b:+ $b} is no longer taken."; exit 0
         fi
         ip_ok "$a" || { say "sentora-elk-node windows ADDRESS   (a domain controller's address as this node sees it; run once for each)"; exit 2; }
@@ -617,6 +623,37 @@ case "${1:-sources}" in
         say "  (it looks for winlogbeat.exe in C:\\winlogbeat; another folder: add -Folder 'D:\\path')"
         say "It sets Winlogbeat up for this node, starts its service, checks the connection and shows which audit settings are off."
         say "Then: sentora-elk-node sources" ;;
+    windows-dns)
+        # a DC's DNS questions: Filebeat on it, with the DC's own certificate (sentora-elk-node windows ADDRESS first)
+        a=${2:-}
+        if [ "$a" = off ]; then
+            b=${3:-}
+            if [ -n "$b" ]; then grep -vxF "$b" "$SRC/windows-dns" > "$SRC/windows-dns.new" 2> /dev/null; mv "$SRC/windows-dns.new" "$SRC/windows-dns"
+            else rm -f "$SRC/windows-dns"; fi
+            [ -s "$SRC/windows-dns" ] || rm -f "$SRC/windows-dns"
+            apply; say "The DNS questions of${b:+ the domain controller $b}${b:- every domain controller} are no longer taken (on the DC: Stop-Service filebeat)."; exit 0
+        fi
+        ip_ok "$a" || { say "sentora-elk-node windows-dns ADDRESS ['C:\\DNSLogs\\dns.log']   (a domain controller already taken with sentora-elk-node windows ADDRESS)"; exit 2; }
+        { grep -qxF "$a" "$SRC/windows" 2> /dev/null && [ -s "$SRC/dc-$a.crt" ]; } || { say "$a is not a domain controller here yet: sentora-elk-node windows $a first."; exit 2; }
+        log=${3:-'C:\DNSLogs\dns.log'}
+        printf '%s' "$log" | grep -qE '^[A-Za-z]:\\[A-Za-z0-9 _().\\-]{1,200}$' && [[ "$log" != *..* ]] || { say "The log's path: a plain Windows path such as C:\\DNSLogs\\dns.log"; exit 2; }
+        touch "$SRC/windows-dns"; grep -qxF "$a" "$SRC/windows-dns" || echo "$a" >> "$SRC/windows-dns"; chmod 600 "$SRC/windows-dns"
+        apply || exit 1
+        me=$(hostname -I 2> /dev/null | awk '{print $1}')
+        out=/root/sentora-dcdns-$a.ps1
+        python3 -I "$LIB/winsetup.py" "$me" "$a" $C/ca.crt "$SRC/dc-$a.crt" "$SRC/dc-$a.key" dns "$log" > "$out.new" && mv "$out.new" "$out" && chmod 600 "$out" \
+            || { rm -f "$out.new"; say "Could not write the setup script."; exit 1; }
+        say "The node takes the DNS questions of the domain controller $a (its DNS server's debug log $log) on port 6518,"
+        say "with the DC's own certificate, as its Winlogbeat: who asked (source.ip) what (dns.question.name), kept 14 days."
+        say ""
+        say "On your PC, copy this file from the node: $out"
+        say "  (it holds that DC's private key: keep it to yourself, delete it once it ran)"
+        say "On the domain controller $a: unzip Filebeat (elastic.co/downloads/beats/filebeat, the Windows ZIP, 9.x) into C:\\filebeat,"
+        say "then as an administrator, in PowerShell:"
+        say "  powershell -ExecutionPolicy Bypass -File .\\sentora-dcdns-$a.ps1"
+        say "  (another folder: add -Folder 'D:\\path')"
+        say "Then, in Kibana > Discover, data view \"DNS questions (domain controllers)\": dns.question.name:*gstatic.com"
+        say "Questions from another DC (a forwarded one) carry the tag forwarded." ;;
     windows-server)
         a=${2:-}
         if [ "$a" = off ]; then
@@ -1178,6 +1215,13 @@ for mac in sorted(set((x.get("source") or {}).get("mac") or "?" for x in hits)):
                 printf '%-10s on (%s)   last: %s\n' "windows" "$d" "${last:-nothing yet}"
             done < "$SRC/windows"
         else printf '%-10s off\n' "windows"; fi
+        if [ -s "$SRC/windows-dns" ]; then
+            while read -r d; do
+                [ -n "$d" ] || continue
+                last=$(es "https://127.0.0.1:9200/logs-dnsquery-default/_search?size=1&sort=@timestamp:desc&filter_path=hits.hits._source.@timestamp" -d "{\"query\":{\"term\":{\"observer.ip\":\"$d\"}}}" 2> /dev/null | sed -n 's/.*"@timestamp":"\([^"]*\)".*/\1/p')
+                printf '%-10s on (%s)   last: %s\n' "dc-dns" "$d" "${last:-nothing yet}"
+            done < "$SRC/windows-dns"
+        else printf '%-10s off\n' "dc-dns"; fi
         if [ -s "$SRC/winserver" ]; then
             while read -r d; do
                 [ -n "$d" ] || continue
