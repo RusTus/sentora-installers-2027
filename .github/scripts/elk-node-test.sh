@@ -795,6 +795,11 @@ grep -q "on (127.0.0.1)" "$OUT/aruba-api-src.txt" && ! grep -q "127.0.0.2" "$OUT
     && ok "a phone with a weak signal and many resends is marked" || bad "the weak client was not marked"
 [ "$(cnt 'logs-aruba-*' '{"query":{"bool":{"filter":[{"term":{"event.action":"radio"}},{"term":{"aruba.ap":"AP-Lobby"}},{"term":{"aruba.channel":6}},{"term":{"aruba.util_pct":81}},{"term":{"aruba.interference_pct":62}},{"term":{"aruba.noise_floor":-82}},{"term":{"aruba.clients":1}}]}}}')" -ge 1 ] \
     && ok "a radio with its channel (from Mode, as ArubaOS 8.12 gives it), channel use, interference, noise and clients" || bad "the radio figures were not read"
+# (the controller's wireless threat is an alert for 15 minutes: sent again now, as the steps since took longer than that)
+# (over UDP: the device was switched to UDP above)
+n0=$(cnt 'logs-aruba-*' '{"query":{"term":{"event.action":"wireless-threat"}}}')
+grep 'wms\[' "$REPO/tests/elk/aruba.txt" | head -1 | tr -d '\n' > /dev/udp/"$IP"/6519
+waitcnt 'logs-aruba-*' '{"query":{"term":{"event.action":"wireless-threat"}}}' $((${n0:-0} + 1)) > /dev/null
 in_box 'sentora-elk-node alerts' > "$OUT/aruba-alerts.txt" 2>&1
 grep -q "Access point AP-Warehouse is down" "$OUT/aruba-alerts.txt" && grep -q "AP-Lobby's 2.4 GHz radio is 81% busy" "$OUT/aruba-alerts.txt" && grep -q "Wireless threat seen by MC7205" "$OUT/aruba-alerts.txt" \
     && ok "an AP down, a busy radio and a rogue AP are alerts" || bad "Aruba alerts: $(grep -i -e aruba -e "access point" -e radio "$OUT/aruba-alerts.txt" | head -5)"
