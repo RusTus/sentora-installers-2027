@@ -588,6 +588,44 @@ sleep 30; docker rm -f elk-fb-dns > /dev/null 2>&1; es -X POST 'https://127.0.0.
 [ "$(cnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}')" = 6 ] && in_box 'sentora-elk-node sources' | grep -q '^dc-dns  *off' && fw_has 6518 "$GW" \
     && in_box 'grep -q "dns = \[\]" /etc/logstash/sources.d/windows.conf' \
     && ok "windows-dns off: that DC's questions are no longer taken (its events still are)" || bad "windows-dns off: $(cnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}') questions"
+# The web filter's searches of the DNS questions (sentora-elk-node dnsquery-api): the runner plays the web filter, through
+# the door on 6522 with the key made for it (read logs-dnsquery-* only), checking the node's certificate with its authority
+say "DNS questions for the web filter (sentora-elk-node dnsquery-api: a door on 6522, a key that reads logs-dnsquery-* only)"
+in_box 'sentora-elk-node dnsquery-api 192.0.2.300' > "$OUT/dqa-bad.txt" 2>&1; R=$?
+in_box "sentora-elk-node dnsquery-api $GW 0" > "$OUT/dqa-bad2.txt" 2>&1; R2=$?
+[ "$R" = 2 ] && [ "$R2" = 2 ] && ok "dnsquery-api refuses a wrong address and a wrong number of days" || bad "dnsquery-api refusals: $R $R2"
+in_box "sentora-elk-node dnsquery-api $GW 30" > "$OUT/dqa-on.txt" 2>&1
+K1=$(grep -E '^        [A-Za-z0-9+/=_-]{20,400}$' "$OUT/dqa-on.txt" | tr -d ' ' | head -1)
+[ -n "$K1" ] && grep -q "URL:  https://$IP:6522" "$OUT/dqa-on.txt" && grep -q "Check (through the door, with this key): " "$OUT/dqa-on.txt" \
+    && ok "sentora-elk-node dnsquery-api: the URL, the node's authority and the key, and its own check through the door" || bad "dnsquery-api on: $(grep -v -E '^        [A-Za-z0-9+/=_-]{20,}$' "$OUT/dqa-on.txt" | tail -6)"
+fw_has 6522 "$GW" && ok "the firewall lets only that web filter reach 6522" || bad "no 6522 rule for $GW"
+dq() { # METHOD PATH [BODY] [KEY]: the web filter's request (TLS checked with the node's authority); prints the body then the code
+    curl -sS -m 20 --cacert "$W/node-ca.crt" -X "$1" -H "Authorization: ApiKey ${4:-$K1}" -H 'Content-Type: application/json' ${3:+-d "$3"} -w '\n%{http_code}' "https://$IP:6522$2" 2>&1
+}
+r=$(dq GET '/logs-dnsquery-*/_count')
+[ "$(printf '%s' "$r" | tail -1)" = 200 ] && printf '%s' "$r" | grep -q '"count":6' && ok "the web filter's key counts the 6 DNS questions through the door" || bad "door count: $(printf '%s' "$r" | head -c 300)"
+r=$(dq POST '/logs-dnsquery-*/_search?size=5' '{"query":{"bool":{"filter":[{"wildcard":{"dns.question.name":"*gstatic.com"}},{"range":{"@timestamp":{"gte":"2026-12-14T12:00:00Z"}}}]}},"_source":["source.ip","observer.ip","dns.question.name"]}')
+printf '%s' "$r" | grep -q '"ip":"172.16.1.55"' && printf '%s' "$r" | grep -q "\"ip\":\"$GW\"" \
+    && ok "its search finds the PC behind *gstatic.com (172.16.1.55) and which DC it asked (observer.ip)" || bad "door search: $(printf '%s' "$r" | head -c 400)"
+r1=$(dq POST '/logs-windows-*/_search' '{}' | tail -1); r2=$(dq GET '/logs-dnsquery-*/_search/../../_security/_authenticate' | tail -1)
+r3=$(dq POST '/logs-dnsquery-*/_delete_by_query' '{"query":{"match_all":{}}}' | tail -1); r4=$(dq DELETE '/logs-dnsquery-*/_search' | tail -1)
+r5=$(curl -sS -m 20 --cacert "$W/node-ca.crt" -u "elastic:$(in_box 'cat /etc/sentora-elk/elastic.pw')" -w '\n%{http_code}' "https://$IP:6522/logs-dnsquery-*/_count" 2>&1 | tail -1)
+r6=$(dq GET '/logs-dnsquery-*,logs-windows-default/_search' | tail -1)
+[ "$r1" = 403 ] && [ "$r2" = 403 ] && [ "$r3" = 403 ] && [ "$r4" = 405 ] && [ "$r5" = 401 ] && [ "$r6" = 403 ] && [ "$(cnt 'logs-dnsquery-*' '{"query":{"match_all":{}}}')" = 6 ] \
+    && ok "the door passes nothing else: other data, other paths, deleting, a password, a second index with the key" || bad "door refusals: $r1 $r2 $r3 $r4 $r5 $r6"
+in_box "curl -sS -m 10 --cacert /etc/sentora-elk/ca.crt -H 'Authorization: ApiKey $K1' https://$IP:6522/logs-dnsquery-*/_count" > "$OUT/dqa-other.txt" 2>&1
+grep -q '"count"' "$OUT/dqa-other.txt" && bad "the door answered an address that is not allowed" || ok "the door does not answer another address (even past the firewall)"
+in_box "curl -sS -m 10 --cacert /etc/sentora-elk/http_ca.crt -H 'Authorization: ApiKey $K1' -w '\n%{http_code}' https://127.0.0.1:9200/_cat/indices" | tail -1 | grep -qx 403 \
+    && es "'https://127.0.0.1:9200/_security/api_key?name=sentora-dnsquery-read-*'" | grep -q '"cluster":\[\],"indices":\[{"names":\["logs-dnsquery-\*"\],"privileges":\["read"\]' \
+    && ok "the key itself reads logs-dnsquery-* only, with no cluster rights" || bad "key rights: $(es "'https://127.0.0.1:9200/_security/api_key?name=sentora-dnsquery-read-*'" | head -c 400)"
+in_box 'sentora-elk-node sources' | grep -qE "^dnsq-api  *on \($GW\)   key until: $(date -u -d '+30 days' +%Y-%m-%d)" && ok "sentora-elk-node sources lists the door and until when its key works" || bad "sources: $(in_box 'sentora-elk-node sources' | grep dnsq)"
+in_box "sentora-elk-node dnsquery-api $GW" > "$OUT/dqa-again.txt" 2>&1
+K2=$(grep -E '^        [A-Za-z0-9+/=_-]{20,400}$' "$OUT/dqa-again.txt" | tr -d ' ' | head -1)
+[ -n "$K2" ] && [ "$K2" != "$K1" ] && [ "$(dq GET '/logs-dnsquery-*/_count' '' "$K2" | tail -1)" = 200 ] && [ "$(dq GET '/logs-dnsquery-*/_count' '' "$K1" | tail -1)" = 401 ] \
+    && ok "running it again makes a new key and takes the old one back" || bad "new key: $(dq GET '/logs-dnsquery-*/_count' '' "$K1" | tail -1)"
+in_box 'sentora-elk-node dnsquery-api off' > /dev/null 2>&1
+! fw_has 6522 "$GW" && ! in_box 'systemctl is-active --quiet sentora-elk-dnsapi' && [ "$(in_box "curl -sS -m 10 --cacert /etc/sentora-elk/http_ca.crt -H 'Authorization: ApiKey $K2' -o /dev/null -w '%{http_code}' https://127.0.0.1:9200/logs-dnsquery-*/_count")" = 401 ] \
+    && in_box 'sentora-elk-node sources' | grep -q '^dnsq-api  *off' && ok "dnsquery-api off: the door shut, its rule gone, its key taken back" || bad "dnsquery-api off"
 # Windows member servers: the same Winlogbeat and port, their own certificate (sentora-srv-), stored apart from the DCs'
 # (the runner has one address: the DC is switched off for this and on again after)
 in_box "sentora-elk-node windows-server $GW" > "$OUT/srv-dc.txt" 2>&1; R=$?

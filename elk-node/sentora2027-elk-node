@@ -734,6 +734,26 @@ printf '%s\n' '[Unit]' 'Description=Sentora Elk node: sFlow size cap' '[Service]
 printf '%s\n' '[Unit]' 'Description=Sentora Elk node: sFlow size cap, each hour' '[Timer]' 'OnCalendar=hourly' 'RandomizedDelaySec=300' 'Persistent=true' \
     '[Install]' 'WantedBy=timers.target' > /etc/systemd/system/sentora-elk-sflow-trim.timer
 chmod 644 /etc/systemd/system/sentora-elk-sflow.service /etc/systemd/system/sentora-elk-sflow-trim.service /etc/systemd/system/sentora-elk-sflow-trim.timer
+# the web filter's door to the DCs' DNS questions: its own user and service, port 6522 (on while an address is set:
+# sentora-elk-node dnsquery-api ADDRESS); it passes only searches of logs-dnsquery-* with an API key, standard library only
+id sentora-elk-dnsapi > /dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin sentora-elk-dnsapi
+mkdir -p /etc/sentora-elk-dnsapi; chown root:sentora-elk-dnsapi /etc/sentora-elk-dnsapi; chmod 750 /etc/sentora-elk-dnsapi
+DALIB=/usr/local/lib/sentora-elk-dnsapi
+mkdir -p "$DALIB"; chown root:root "$DALIB"; chmod 755 "$DALIB"
+get sources/sentora-elk-dnsapi.py "$DALIB/sentora-elk-dnsapi.py.new" && python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$DALIB/sentora-elk-dnsapi.py.new" || die "Could not get the DNS questions' door."
+install -m 755 -o root -g root "$DALIB/sentora-elk-dnsapi.py.new" "$DALIB/sentora-elk-dnsapi.py"; rm -f "$DALIB/sentora-elk-dnsapi.py.new"
+printf '%s\n' '[Unit]' "Description=Sentora Elk node: the web filter's searches of the DNS questions (TCP 6522, its address only)" \
+    'After=network-online.target elasticsearch.service' 'Wants=network-online.target' \
+    '[Service]' 'User=sentora-elk-dnsapi' 'Group=sentora-elk-dnsapi' \
+    'ExecStart=/usr/bin/python3 -I /usr/local/lib/sentora-elk-dnsapi/sentora-elk-dnsapi.py serve' \
+    'Restart=always' 'RestartSec=10' \
+    'NoNewPrivileges=yes' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateTmp=yes' 'PrivateDevices=yes' \
+    'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' 'ProtectKernelLogs=yes' 'ProtectControlGroups=yes' 'ProtectClock=yes' \
+    'ProtectHostname=yes' 'RestrictNamespaces=yes' 'RestrictRealtime=yes' 'RestrictSUIDSGID=yes' 'LockPersonality=yes' \
+    'MemoryDenyWriteExecute=yes' 'CapabilityBoundingSet=' 'AmbientCapabilities=' 'SystemCallArchitectures=native' \
+    'RestrictAddressFamilies=AF_INET AF_INET6' 'UMask=0027' 'MemoryMax=512M' \
+    '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/sentora-elk-dnsapi.service
+chmod 644 /etc/systemd/system/sentora-elk-dnsapi.service
 get sources/monitors.py /usr/local/lib/sentora-elk/monitors.py.new && python3 -I -m py_compile /usr/local/lib/sentora-elk/monitors.py.new 2> /dev/null || die "Could not get the uptime checks' maker."
 install -m 600 -o root -g root /usr/local/lib/sentora-elk/monitors.py.new /usr/local/lib/sentora-elk/monitors.py; rm -f /usr/local/lib/sentora-elk/monitors.py.new
 get sources/winsetup.py /usr/local/lib/sentora-elk/winsetup.py.new && python3 -I -m py_compile /usr/local/lib/sentora-elk/winsetup.py.new 2> /dev/null || die "Could not get the domain controllers' setup maker."
@@ -807,7 +827,7 @@ cat > /usr/local/sbin/sentora-elk-node <<'TOOL_EOF'
 #   sentora-elk-node alerts            check for alerts now and show them (the panel fetches them every 5 minutes)
 #   sentora-elk-node alerts settings   the alerts' limits and this company's lists (countries, watched groups and accounts...)
 #   sentora-elk-node alerts set NAME VALUE...   change one, e.g. alerts set countries US IN (no value: empty, that check off)
-#   sentora-elk-node fortigate ADDRESS | veeam ADDRESS | veeam-api ADDRESS USER | m365 TENANT APP | windows DC-ADDRESS | windows-dns DC-ADDRESS [LOG] | windows-server ADDRESS | vsphere VCENTER USER | aruba ADDRESS [udp] | aruba-api CONTROLLER USER | switches add GROUP ADDRESS... | sflow on ADDRESS... | webfilter ADDRESS | mac-tables on USER SWITCH... | sources   other sources (also: SOURCE off)
+#   sentora-elk-node fortigate ADDRESS | veeam ADDRESS | veeam-api ADDRESS USER | m365 TENANT APP | windows DC-ADDRESS | windows-dns DC-ADDRESS [LOG] | windows-server ADDRESS | vsphere VCENTER USER | aruba ADDRESS [udp] | aruba-api CONTROLLER USER | switches add GROUP ADDRESS... | sflow on ADDRESS... | webfilter ADDRESS | dnsquery-api ADDRESS [DAYS] | mac-tables on USER SWITCH... | sources   other sources (also: SOURCE off)
 #   sentora-elk-node 3cx ADDRESS      the 3CX phone system: call history and quality (its data connector, into this node's
 #                                      PostgreSQL) and its alerts and audit log (Remote Syslog, TLS); 3cx tables | password | off
 #   sentora-elk-node mac MAC|ADDRESS   which switch port a device is on (and where it was before), from the MAC tables
@@ -866,6 +886,8 @@ except Exception: print("Stored:        nothing yet")'
         if [ -s $C/sources/windows ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6518"); done < $C/sources/windows; fi
         if [ -s $C/sources/winserver ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6518"); done < $C/sources/winserver; fi
         if [ -s $C/sources/webfilter ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6520"); done < $C/sources/webfilter; fi
+        # (the web filter's searches of the DNS questions, 6522: sentora-elk-node dnsquery-api)
+        if [ -s $C/sources/dnsquery-api ]; then while read -r d; do [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6522"); done < $C/sources/dnsquery-api; fi
         # (3CX: its Remote Syslog on 6521, its data connector into PostgreSQL on 5432)
         if [ -s $C/sources/3cx ]; then d=$(cat $C/sources/3cx); [[ "$d" =~ ^[0-9a-fA-F:.]+$ ]] && want+=("$d 6521" "$d 5432"); fi
         # (Aruba: each device on 6519, over TLS, or UDP for one that can not do TLS)
@@ -920,7 +942,7 @@ except Exception: print("Stored:        nothing yet")'
     monitors)
         # the panel's list of websites (kept by Logstash) -> Heartbeat's checks, its DNS and hosts (see monitors.py)
         python3 -I /usr/local/lib/sentora-elk/monitors.py ;;
-    fortigate|veeam|veeam-api|m365|windows|windows-dns|windows-server|vsphere|aruba|aruba-api|switches|sflow|webfilter|mac-tables|mac|3cx|sources) exec bash /usr/local/lib/sentora-elk/sources.sh "$@" ;;
+    fortigate|veeam|veeam-api|m365|windows|windows-dns|windows-server|vsphere|aruba|aruba-api|switches|sflow|webfilter|dnsquery-api|mac-tables|mac|3cx|sources) exec bash /usr/local/lib/sentora-elk/sources.sh "$@" ;;
     viewer)
         # view-only Kibana logins: Kibana's own read privilege on everything (dashboards, Discover, maps) and
         # Elasticsearch's read on the logs; nothing can be changed, made or deleted with them

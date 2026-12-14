@@ -43,6 +43,10 @@
 #                                        the filter's certificate request (CSR), signs it for that address and prints the
 #                                        certificate and this node's authority to paste into the filter
 #   sentora-elk-node webfilter off [ADDRESS]   stop taking that web filter (or all of them)
+#   sentora-elk-node dnsquery-api ADDRESS [DAYS]   lets the web filter at ADDRESS search the DCs' DNS questions
+#                                        (logs-dnsquery-*, nothing else) through a door on 6522 (TLS, that address only):
+#                                        makes its API key (read logs-dnsquery-* only, for DAYS days, 365 if not given;
+#                                        shown once, here; a new one takes the old one back); dnsquery-api off
 #   sentora-elk-node mac-tables on USER [auth=SHA-256] [priv=AES-256] [context=NAME] SWITCH...   the switches' MAC tables
 #                                        over SNMPv3 (read only), every 15 minutes: which device is on which port and VLAN;
 #                                        mac-tables add|remove SWITCH..., mac-tables off, mac-tables (what is read)
@@ -465,6 +469,46 @@ sflow_service() {
     return 0
 }
 
+# the web filter's door to the DCs' DNS questions (6522): the allowed address (and this node itself, for the check),
+# the node's certificate (its addresses, signed by the node's authority) and Elasticsearch's authority
+dnsapi_service() {
+    local d=/etc/sentora-elk-dnsapi
+    if [ -s "$SRC/dnsquery-api" ] && [ -f /etc/systemd/system/sentora-elk-dnsapi.service ]; then
+        { cat "$SRC/dnsquery-api"; echo 127.0.0.1; } > "$d/allowed.new"
+        cat $C/web.crt $C/ca.crt > "$d/tls.crt.new"
+        install -m 640 -o root -g sentora-elk-dnsapi "$d/allowed.new" "$d/allowed"
+        install -m 640 -o root -g sentora-elk-dnsapi "$d/tls.crt.new" "$d/tls.crt"
+        install -m 640 -o root -g sentora-elk-dnsapi $C/web.key "$d/tls.key"
+        install -m 640 -o root -g sentora-elk-dnsapi $C/http_ca.crt "$d/http_ca.crt"
+        rm -f "$d/allowed.new" "$d/tls.crt.new"
+        systemctl enable sentora-elk-dnsapi > /dev/null 2>&1; systemctl restart sentora-elk-dnsapi
+    else
+        systemctl disable --now sentora-elk-dnsapi > /dev/null 2>&1
+        [ -d "$d" ] && install -m 640 -o root -g sentora-elk-dnsapi /dev/null "$d/allowed" 2> /dev/null
+    fi
+    return 0
+}
+
+# the door's API keys (made by dnsquery-api, marked {"sentora":"dnsquery"}): their ids, or "id until" with "dates"
+dnsapi_keys() {
+    es "https://127.0.0.1:9200/_security/api_key?name=sentora-dnsquery-read-*&active_only=true" 2> /dev/null | python3 -I -c 'import json,sys,time
+try:
+    k = json.load(sys.stdin).get("api_keys", [])
+except ValueError:
+    k = []
+for x in k:
+    if (x.get("metadata") or {}).get("sentora") == "dnsquery" and not x.get("invalidated"):
+        if x.get("expiration") and x["expiration"] < time.time() * 1000:
+            continue
+        print(x["id"] + ((" " + (time.strftime("%Y-%m-%d", time.gmtime(x["expiration"] / 1000)) if x.get("expiration") else "never")) if sys.argv[1:] else ""))' "$@"
+}
+dnsapi_revoke() {
+    local i
+    for i in $(dnsapi_keys); do
+        [[ "$i" =~ ^[A-Za-z0-9_-]{8,64}$ ]] && es -X DELETE https://127.0.0.1:9200/_security/api_key -d "{\"ids\":[\"$i\"]}" > /dev/null
+    done
+}
+
 apply() {
     local rc=0
     publish
@@ -478,6 +522,7 @@ apply() {
     reader
     vsphere_service
     sflow_service
+    dnsapi_service
     return $rc
 }
 
@@ -739,6 +784,59 @@ case "${1:-sources}" in
         cat $C/ca.crt
         say ""
         say "Then: sentora-elk-node sources   (the web filter and when it last sent something)" ;;
+    dnsquery-api)
+        a=${2:-}
+        if [ "$a" = off ]; then
+            dnsapi_revoke; rm -f "$SRC/dnsquery-api"; apply
+            say "The web filter's door to the DNS questions is closed and its key taken back."; exit 0
+        fi
+        ip_ok "$a" || { say "sentora-elk-node dnsquery-api ADDRESS [DAYS]   (the web filter's address as this node sees it; its key stops working after DAYS days, 1-3650; 365 if not given)"; exit 2; }
+        d=${3:-365}
+        [[ "$d" =~ ^[0-9]{1,4}$ ]] && [ "$d" -ge 1 ] && [ "$d" -le 3650 ] || { say "DAYS: 1-3650 (the key stops working after that many days)."; exit 2; }
+        [ -f /etc/systemd/system/sentora-elk-dnsapi.service ] || { say "This node's installation is older than the door: sentora-elk-node update first."; exit 1; }
+        [ -s "$SRC/windows-dns" ] || say "(No domain controller sends its DNS log yet: sentora-elk-node windows-dns DC-ADDRESS)"
+        echo "$a" > "$SRC/dnsquery-api"; chmod 600 "$SRC/dnsquery-api"
+        apply || exit 1
+        # (one key at a time: the one made now; any older one is taken back)
+        old=$(dnsapi_keys)
+        n="sentora-dnsquery-read-$(date -u +%Y%m%d-%H%M%S)"
+        key=$(es -X POST https://127.0.0.1:9200/_security/api_key -d "{\"name\":\"$n\",\"expiration\":\"${d}d\",\"metadata\":{\"sentora\":\"dnsquery\"},\"role_descriptors\":{\"dnsquery_read\":{\"cluster\":[],\"indices\":[{\"names\":[\"logs-dnsquery-*\"],\"privileges\":[\"read\"]}]}}}" \
+            | python3 -I -c 'import json,sys
+d = json.load(sys.stdin)
+print(d.get("encoded") or "")' 2> /dev/null)
+        [[ "$key" =~ ^[A-Za-z0-9+/=_-]{20,400}$ ]] || { say "Elasticsearch did not make the key (see sentora-elk-node status)."; exit 1; }
+        for i in $old; do [[ "$i" =~ ^[A-Za-z0-9_-]{8,64}$ ]] && es -X DELETE https://127.0.0.1:9200/_security/api_key -d "{\"ids\":[\"$i\"]}" > /dev/null; done
+        install -m 644 $C/ca.crt /root/sentora-elk-ca.crt
+        me=$(hostname -I 2> /dev/null | awk '{print $1}')
+        # (the check: through the door, with the new key, as the web filter will ask)
+        ok=""
+        for t in 1 2 3 4 5 6 7 8 9 10; do
+            r=$(curl -sS -m 20 --cacert $C/ca.crt -H @<(printf 'Authorization: ApiKey %s\n' "$key") -H 'Content-Type: application/json' \
+                "https://127.0.0.1:6522/logs-dnsquery-*/_search?size=0" \
+                -d '{"track_total_hits":true,"query":{"range":{"@timestamp":{"gte":"now-5m"}}},"aggs":{"dc":{"terms":{"field":"observer.ip","size":20}}}}' 2> /dev/null)
+            case "$r" in *'"hits"'*) ok=1; break ;; esac
+            sleep 2
+        done
+        say "The web filter $a may now search the DCs' DNS questions (logs-dnsquery-*, nothing else) on port 6522."
+        say ""
+        say "In the web filter's settings:"
+        say "  URL:  https://$me:6522"
+        openssl x509 -in $C/web.crt -noout -checkip "$me" 2> /dev/null | grep -q 'does match' \
+            || say "        (this node's certificate does not name $me: use one of its names or addresses: $(openssl x509 -in $C/web.crt -noout -ext subjectAltName 2> /dev/null | tail -n +2 | tr -d ' '))"
+        say "  CA:   this node's authority, /root/sentora-elk-ca.crt (copy it from this node; TLS checking stays on):"
+        cat $C/ca.crt
+        say "  Key (shown only now, here; it reads logs-dnsquery-* only, for $d days; running this again makes a new one"
+        say "       and takes this one back):"
+        say "        $key"
+        unset key
+        say ""
+        if [ -n "$ok" ]; then
+            printf '%s' "$r" | python3 -I -c 'import json,sys
+d = json.load(sys.stdin)
+dc = ", ".join("%s (%d)" % (b["key"], b["doc_count"]) for b in d.get("aggregations", {}).get("dc", {}).get("buckets", []))
+print("Check (through the door, with this key): %d DNS questions in the last 5 minutes%s" % (d["hits"]["total"]["value"], (", from " + dc) if dc else ""))'
+        else say "Check: the door did not answer with the new key yet (systemctl status sentora-elk-dnsapi; journalctl -u sentora-elk-dnsapi)."; fi
+        say "Then: sentora-elk-node sources   (dnsquery-api: the address and until when the key works)" ;;
     vsphere)
         a=${2:-}; u=${3:-}
         if [ "$a" = off ]; then
@@ -1253,6 +1351,9 @@ for mac in sorted(set((x.get("source") or {}).get("mac") or "?" for x in hits)):
                 printf '%-10s on (%s)   last: %s   certificate until: %s\n' "webfilter" "$d" "${last:-nothing yet}" "${until:-?}"
             done < "$SRC/webfilter"
         else printf '%-10s off\n' "webfilter"; fi
+        if [ -s "$SRC/dnsquery-api" ]; then
+            printf '%-10s on (%s)   key until: %s\n' "dnsq-api" "$(cat "$SRC/dnsquery-api")" "$(dnsapi_keys dates | awk '{print $2}' | sort | tail -1 | grep . || echo 'none (sentora-elk-node dnsquery-api ADDRESS)')"
+        else printf '%-10s off\n' "dnsq-api"; fi
         if [ -s "$SRC/sflow" ]; then
             while read -r a _; do [ -n "$a" ] && printf '%-10s on (%s)   last sample: %s\n' "sflow" "$a" "$(sflow_last "$a")"; done < "$SRC/sflow"
         else printf '%-10s off\n' "sflow"; fi
